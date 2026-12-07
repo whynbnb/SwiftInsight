@@ -119,10 +119,12 @@ final class ProcessMonitor: ObservableObject {
     private var lastIconMemBucket = -1
     /// 最近一次含进程的采样（面板 Top 重建用，不对外发布）
     private var lastProcessSample: [MonitoredProcess] = []
-    private var isRecomputeScheduled = false
+    private var isDisplayRecomputePending = false
+    private var displayGeneration = 0
     @Published private var groupMemberships: [UUID: Set<Int32>] = [:]
     private let detailScanInterval: TimeInterval = 5.0
     private let sampleQueue = DispatchQueue(label: "com.swiftinsight.process-sample", qos: .utility)
+    private let displayQueue = DispatchQueue(label: "com.swiftinsight.process-display", qos: .userInitiated)
     private let historyStore = MetricsHistoryStore()
     private var groupStoreCancellable: AnyCancellable?
     private var savedRulesCancellable: AnyCancellable?
@@ -265,20 +267,27 @@ final class ProcessMonitor: ObservableObject {
         categoryFilter = category
     }
 
-    /// 侧栏计数、列表和资源汇总共用当前快照的分组成员。
-    private func refreshGroupMemberships() {
-        let store = ProcessGroupStore.shared
-        let groups = store.groups
-        let memberships: [UUID: Set<Int32>]
-        if processes.isEmpty || groups.isEmpty {
-            memberships = [:]
-        } else {
-            memberships = ProcessGroupMatcher.groupMemberships(
-                groups: groups,
-                processes: processes,
-                savedRules: store.savedRulesByID
-            )
+    private struct GroupDefinitions: Equatable, Sendable {
+        let groups: [ProcessFilterGroup]
+        let savedRules: [UUID: SavedGroupRule]
+
+        func memberships(for processes: [MonitoredProcess]) -> [UUID: Set<Int32>] {
+            guard !processes.isEmpty, !groups.isEmpty else { return [:] }
+            return ProcessGroupMatcher.groupMemberships(groups: groups, processes: processes, savedRules: savedRules)
         }
+    }
+
+    private var groupDefinitions: GroupDefinitions {
+        let store = ProcessGroupStore.shared
+        return GroupDefinitions(groups: store.groups, savedRules: store.savedRulesByID)
+    }
+
+    private func refreshGroupMemberships() {
+        applyGroupMemberships(groupDefinitions.memberships(for: processes))
+    }
+
+    /// 侧栏计数、列表和资源汇总共用当前快照的分组成员。
+    private func applyGroupMemberships(_ memberships: [UUID: Set<Int32>]) {
         if memberships != groupMemberships { groupMemberships = memberships }
         let counts = memberships.mapValues(\.count)
         if counts != groupCounts { groupCounts = counts }
@@ -424,6 +433,7 @@ final class ProcessMonitor: ObservableObject {
 
     /// 仅图标常驻时释放进程级数据
     private func releaseHeavySampleData() {
+        displayGeneration &+= 1
         if !processes.isEmpty { processes = [] }
         if !displayRows.isEmpty { displayRows = [] }
         if !rankings.thirdPartyByCPU.isEmpty
@@ -545,77 +555,116 @@ final class ProcessMonitor: ObservableObject {
         recomputeDisplayed()
     }
 
-    /// 合并同一轮 runloop 内的多次重算。
-    /// 关键：不在 SwiftUI 视图更新期间同步发布 displayRows，
-    /// 否则会触发 "Publishing changes from within view updates" 警告。
+    /// 合并同一轮的请求；后台忙时只保留最新的快照和视图状态。
     private func recomputeDisplayed() {
-        guard !isRecomputeScheduled else { return }
-        isRecomputeScheduled = true
+        displayGeneration &+= 1
+        guard mainWindowVisible, !isDisplayRecomputePending else { return }
+        isDisplayRecomputePending = true
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.isRecomputeScheduled = false
-            self.recomputeDisplayedNow()
+            self?.startDisplayRecompute()
         }
     }
 
-    private func recomputeDisplayedNow() {
-        // 按应用聚合时忽略前后台范围筛选，避免同应用的 helper 被拆散
-        let effectiveScope: ProcessScope = displayMode == .application ? .all : processScope
-        let outermostApp = displayMode == .application
-        var filtered = Self.filterProcesses(
+    private struct DisplayRequest: Sendable {
+        let processes: [MonitoredProcess]
+        let categoryFilter: ProcessCategory?
+        let processScope: ProcessScope
+        let filterText: String
+        let memberPIDs: Set<Int32>?
+        let mode: ListDisplayMode
+        let sortColumn: SortColumn
+        let sortAscending: Bool
+        let expandedGroups: Set<String>
+    }
+
+    private func startDisplayRecompute() {
+        guard mainWindowVisible else {
+            isDisplayRecomputePending = false
+            return
+        }
+        let generation = displayGeneration
+        let group = ProcessGroupStore.shared.group(with: groupFilterID)
+        let request = DisplayRequest(
             processes: processes,
             categoryFilter: categoryFilter,
-            processScope: effectiveScope,
+            processScope: processScope,
             filterText: filterText,
+            memberPIDs: group.map { memberPIDs(in: $0.id) },
+            mode: displayMode,
+            sortColumn: sortColumn,
+            sortAscending: sortAscending,
+            expandedGroups: expandedGroups
+        )
+        displayQueue.async { [weak self] in
+            let rows = autoreleasepool { Self.buildDisplayRows(for: request) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.displayGeneration != generation {
+                    self.startDisplayRecompute()
+                    return
+                }
+                self.isDisplayRecomputePending = false
+                self.displayRows = rows
+            }
+        }
+    }
+
+    private nonisolated static func buildDisplayRows(for request: DisplayRequest) -> [ProcessDisplayRow] {
+        // 按应用聚合时忽略前后台范围筛选，避免同应用的 helper 被拆散
+        let outermostApp = request.mode == .application
+        let effectiveScope: ProcessScope = outermostApp ? .all : request.processScope
+        var filtered = filterProcesses(
+            processes: request.processes,
+            categoryFilter: request.categoryFilter,
+            processScope: effectiveScope,
+            filterText: request.filterText,
             outermostApp: outermostApp
         )
         // 自定义分组：在分类/范围/搜索之上再筛一层
-        if let group = ProcessGroupStore.shared.group(with: groupFilterID) {
-            let pids = memberPIDs(in: group.id)
+        if let pids = request.memberPIDs {
             filtered = filtered.filter { pids.contains($0.pid) }
         }
 
-        let rows: [ProcessDisplayRow]
-        switch displayMode {
+        switch request.mode {
         case .flat:
-            let sorted = Self.sortProcesses(filtered, column: sortColumn, ascending: sortAscending)
-            rows = sorted.map { p in
-                ProcessDisplayRow(
-                    id: "pid:\(p.pid)",
+            let sorted = sortProcesses(filtered, column: request.sortColumn, ascending: request.sortAscending)
+            return sorted.map { p in
+                let key = "pid:\(p.pid)"
+                return ProcessDisplayRow(
+                    id: key,
                     process: p,
                     depth: 0,
                     hasChildren: false,
                     isExpanded: false,
                     memberCount: 1,
                     isGroupRoot: false,
-                    groupKey: "pid:\(p.pid)"
+                    groupKey: key
                 )
             }
         case .tree, .application:
             let forest = ProcessAggregator.buildForest(from: filtered, outermostApp: outermostApp)
-            rows = ProcessAggregator.flatten(
+            return ProcessAggregator.flatten(
                 forest,
-                expanded: expandedGroups,
-                sortColumn: sortColumn,
-                sortAscending: sortAscending
+                expanded: request.expandedGroups,
+                sortColumn: request.sortColumn,
+                sortAscending: request.sortAscending
             )
         case .parentTree:
             let forest = ProcessParentTree.buildForest(from: filtered)
-            rows = ProcessParentTree.flatten(
+            return ProcessParentTree.flatten(
                 forest,
-                expanded: expandedGroups,
-                sortColumn: sortColumn,
-                sortAscending: sortAscending,
+                expanded: request.expandedGroups,
+                sortColumn: request.sortColumn,
+                sortAscending: request.sortAscending,
                 rollupWhenCollapsed: false
             )
         }
-        displayRows = rows
-        pruneExpandedGroups(livePIDs: Set(processes.map(\.pid)))
     }
 
     /// 展开键含 PID；进程退出后剔除，防止 Set 无限增长
-    private func pruneExpandedGroups(livePIDs: Set<Int32>) {
+    private func pruneExpandedGroups() {
         guard !expandedGroups.isEmpty else { return }
+        let livePIDs = Set(processes.map(\.pid))
         let pruned = expandedGroups.filter { key in
             guard let pid = Self.pidFromExpandKey(key) else { return false }
             return livePIDs.contains(pid)
@@ -635,7 +684,7 @@ final class ProcessMonitor: ObservableObject {
         return nil
     }
 
-    private static func filterProcesses(
+    private nonisolated static func filterProcesses(
         processes: [MonitoredProcess],
         categoryFilter: ProcessCategory?,
         processScope: ProcessScope,
@@ -681,7 +730,7 @@ final class ProcessMonitor: ObservableObject {
         return list
     }
 
-    private static func sortProcesses(_ list: [MonitoredProcess], column: SortColumn, ascending: Bool) -> [MonitoredProcess] {
+    private nonisolated static func sortProcesses(_ list: [MonitoredProcess], column: SortColumn, ascending: Bool) -> [MonitoredProcess] {
         // 相等时按 PID 稳定排序，且不要用 !result 表示降序：
         // 相等元素不能同时「小于」彼此，否则违反 sorted(by:) 的严格弱序要求。
         list.sorted { a, b in
@@ -776,6 +825,7 @@ final class ProcessMonitor: ObservableObject {
         let generation = samplingGeneration
         // 面板轨：不调 helper sample（spawn+JSON 贵）；仅主窗口用特权补全
         let useHelper = (kind == .full)
+        let sampledGroups = kind == .full ? groupDefinitions : nil
 
         sampleQueue.async { [weak self] in
             let snapshot: ProcessSampler.Snapshot = autoreleasepool {
@@ -792,6 +842,7 @@ final class ProcessMonitor: ObservableObject {
                     sensors: sensors
                 )
             }
+            let memberships = autoreleasepool { sampledGroups?.memberships(for: snapshot.processes) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 defer { self.isSampling = false }
@@ -802,7 +853,7 @@ final class ProcessMonitor: ObservableObject {
                 case .panel:
                     self.applyPanelSnapshot(snapshot)
                 case .full:
-                    self.applyFullSnapshot(snapshot)
+                    self.applyFullSnapshot(snapshot, sampledGroups: sampledGroups, memberships: memberships)
                 }
             }
         }
@@ -839,7 +890,11 @@ final class ProcessMonitor: ObservableObject {
     }
 
     /// 主窗口全量
-    private func applyFullSnapshot(_ snapshot: ProcessSampler.Snapshot) {
+    private func applyFullSnapshot(
+        _ snapshot: ProcessSampler.Snapshot,
+        sampledGroups: GroupDefinitions?,
+        memberships: [UUID: Set<Int32>]?
+    ) {
         // 采样期间主窗口已关闭：丢弃结果，避免把刚释放的进程快照又写回来
         guard mainWindowVisible else { return }
         previousCPU = snapshot.previousCPU
@@ -866,10 +921,14 @@ final class ProcessMonitor: ObservableObject {
         )
         publishHistory()
 
-        // 与上面的 @Published 更新处于同一个 runloop turn：
-        // SwiftUI 只重绘一次，避免每个采样触发两轮视图更新。
-        refreshGroupMemberships()
-        recomputeDisplayedNow()
+        // 编辑可能发生在采样期间，用最新规则重算，避免旧结果覆盖编辑后的分组。
+        if let memberships, sampledGroups == groupDefinitions {
+            applyGroupMemberships(memberships)
+        } else {
+            refreshGroupMemberships()
+        }
+        pruneExpandedGroups()
+        recomputeDisplayed()
         refreshInspectedDetail(force: false)
     }
 
