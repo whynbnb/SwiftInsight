@@ -88,57 +88,55 @@ final class ResourceWatchStore: ObservableObject {
     private var alertStates: [String: AlertState] = [:]
 
     private struct AlertState {
-        var cpuSince: TimeInterval?
-        var memorySince: TimeInterval?
+        var cpu = ThresholdState()
+        var memory = ThresholdState()
+
+        mutating func evaluate(_ rule: ResourceWatchAlert, usage: ResourceUsage, at uptime: TimeInterval) -> [String] {
+            var reasons: [String] = []
+            if let threshold = rule.cpuPercent, let value = cpu.crossed(by: usage.cpu, threshold: threshold, duration: rule.seconds, at: uptime) {
+                reasons.append(String(format: "CPU %.1f%%", value))
+            }
+            let memoryGiB = usage.memory.map { Double($0) / 1_073_741_824 }
+            if let threshold = rule.memoryGiB, let value = memory.crossed(by: memoryGiB, threshold: threshold, duration: rule.seconds, at: uptime) {
+                reasons.append(String(format: "%@ %.2f GiB", L("metric.memory"), value))
+            }
+            return reasons
+        }
+    }
+
+    private struct ThresholdState {
+        var exceededSince: TimeInterval?
         var recoveredSince: TimeInterval?
         var lastSample: TimeInterval?
         var notified = false
 
-        mutating func evaluate(_ rule: ResourceWatchAlert, usage: ResourceUsage, at uptime: TimeInterval) -> [String] {
+        mutating func crossed(by value: Double?, threshold: Double, duration: Int, at uptime: TimeInterval) -> Double? {
             if let lastSample, uptime - lastSample > 15 {
-                cpuSince = nil
-                memorySince = nil
+                exceededSince = nil
                 recoveredSince = nil
             }
             lastSample = uptime
-            let memoryGiB = usage.memory.map { Double($0) / 1_073_741_824 }
             if notified {
-                let cpuRecovered = rule.cpuPercent.map { threshold in usage.cpu.map { $0 < threshold * 0.9 } ?? false } ?? true
-                let memoryRecovered = rule.memoryGiB.map { threshold in memoryGiB.map { $0 < threshold * 0.9 } ?? false } ?? true
-                if cpuRecovered && memoryRecovered {
+                if let value, value < threshold * 0.9 {
                     let start = recoveredSince ?? uptime
                     recoveredSince = start
                     if uptime - start >= 10 { notified = false }
                 } else {
                     recoveredSince = nil
                 }
-                return []
+                return nil
             }
-
-            var reasons: [String] = []
-            if let threshold = rule.cpuPercent, let cpu = usage.cpu, cpu >= threshold {
-                let start = cpuSince ?? uptime
-                cpuSince = start
-                if uptime - start >= Double(rule.seconds) { reasons.append(String(format: "CPU %.1f%%", cpu)) }
-            } else {
-                cpuSince = nil
+            guard let value, value >= threshold else {
+                exceededSince = nil
+                return nil
             }
-            if let threshold = rule.memoryGiB, let memoryGiB, memoryGiB >= threshold {
-                let start = memorySince ?? uptime
-                memorySince = start
-                if uptime - start >= Double(rule.seconds) {
-                    reasons.append(String(format: "%@ %.2f GiB", L("metric.memory"), memoryGiB))
-                }
-            } else {
-                memorySince = nil
-            }
-            if !reasons.isEmpty {
-                notified = true
-                cpuSince = nil
-                memorySince = nil
-                recoveredSince = nil
-            }
-            return reasons
+            let start = exceededSince ?? uptime
+            exceededSince = start
+            guard uptime - start >= Double(duration) else { return nil }
+            notified = true
+            exceededSince = nil
+            recoveredSince = nil
+            return value
         }
     }
 
