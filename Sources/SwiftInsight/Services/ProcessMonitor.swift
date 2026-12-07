@@ -9,6 +9,10 @@ final class ProcessMonitor: ObservableObject {
     @Published private(set) var processes: [MonitoredProcess] = []
     /// 树形/列表统一展示行
     @Published private(set) var displayRows: [ProcessDisplayRow] = []
+    @Published private(set) var locatedPID: Int32?
+    @Published var locateFailed = false
+    private var processToLocate: MonitoredProcess?
+    private var pendingLocatedPID: Int32?
     @Published private(set) var summary = ResourceSummary()
     @Published private(set) var systemMetrics = SystemMetrics()
     @Published private(set) var rankings = CategoryRankings()
@@ -434,6 +438,10 @@ final class ProcessMonitor: ObservableObject {
     /// 仅图标常驻时释放进程级数据
     private func releaseHeavySampleData() {
         displayGeneration &+= 1
+        processToLocate = nil
+        pendingLocatedPID = nil
+        locatedPID = nil
+        locateFailed = false
         if !processes.isEmpty { processes = [] }
         if !displayRows.isEmpty { displayRows = [] }
         if !rankings.thirdPartyByCPU.isEmpty
@@ -605,6 +613,10 @@ final class ProcessMonitor: ObservableObject {
                 }
                 self.isDisplayRecomputePending = false
                 self.displayRows = rows
+                if let pid = self.pendingLocatedPID {
+                    self.pendingLocatedPID = nil
+                    self.locatedPID = pid
+                }
             }
         }
     }
@@ -795,6 +807,23 @@ final class ProcessMonitor: ObservableObject {
         beginSample(kind: .full)
     }
 
+    func locateProcess(_ process: MonitoredProcess) {
+        processToLocate = process
+        pendingLocatedPID = nil
+        locatedPID = nil
+        locateFailed = false
+        filterText = ""
+        selectCategory(nil)
+        selectGroup(nil)
+        processScope = .all
+        displayMode = .flat
+        refreshFull()
+    }
+
+    func consumeLocatedPID() {
+        locatedPID = nil
+    }
+
     /// 菜单栏图标：仅整机 CPU/内存（不枚举进程）
     func refreshIconMetrics() {
         beginSample(kind: .icon)
@@ -845,7 +874,12 @@ final class ProcessMonitor: ObservableObject {
             let memberships = autoreleasepool { sampledGroups?.memberships(for: snapshot.processes) }
             DispatchQueue.main.async {
                 guard let self else { return }
-                defer { self.isSampling = false }
+                defer {
+                    self.isSampling = false
+                    if self.mainWindowVisible, self.processToLocate != nil, kind != .full {
+                        self.refreshFull()
+                    }
+                }
                 guard self.isRunning, self.samplingGeneration == generation else { return }
                 switch kind {
                 case .icon:
@@ -904,6 +938,13 @@ final class ProcessMonitor: ObservableObject {
         lastUpdate = snapshot.timestamp
         summary = snapshot.summary
         processes = snapshot.processes
+        if let target = processToLocate {
+            processToLocate = nil
+            pendingLocatedPID = processes.first {
+                $0.pid == target.pid && $0.startTime == target.startTime && $0.path == target.path
+            }?.pid
+            locateFailed = pendingLocatedPID == nil
+        }
         systemMetrics = snapshot.systemMetrics
         rankings = Self.buildRankings(from: snapshot.processes)
         lastProcessSample = snapshot.processes

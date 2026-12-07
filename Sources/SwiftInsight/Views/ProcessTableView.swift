@@ -6,6 +6,7 @@ struct ProcessTableView: View {
     @EnvironmentObject private var monitor: ProcessMonitor
     @EnvironmentObject private var groupStore: ProcessGroupStore
     @Binding var selectedPID: Int32?
+    @Binding var scrollToPID: Int32?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -13,6 +14,7 @@ struct ProcessTableView: View {
             ProcessNSTable(
                 rows: monitor.displayRows,
                 selectedPID: $selectedPID,
+                scrollToPID: $scrollToPID,
                 sortColumn: monitor.sortColumn,
                 sortAscending: monitor.sortAscending,
                 groups: groupStore.groups,
@@ -154,6 +156,7 @@ private final class ProcessHeaderView: NSTableHeaderView {
 private struct ProcessNSTable: NSViewRepresentable {
     let rows: [ProcessDisplayRow]
     @Binding var selectedPID: Int32?
+    @Binding var scrollToPID: Int32?
     let sortColumn: SortColumn
     let sortAscending: Bool
     let groups: [ProcessFilterGroup]
@@ -237,12 +240,22 @@ private struct ProcessNSTable: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.apply(rows: rows, selectedPID: selectedPID)
+        context.coordinator.scrollToRequestedProcess()
         context.coordinator.syncSortIndicator()
         context.coordinator.fitColumnsIfNeeded()
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
+        func scrollToRequestedProcess() {
+            guard let pid = parent.scrollToPID,
+                  let index = rows.firstIndex(where: { $0.pid == pid }) else { return }
+            tableView?.scrollRowToVisible(index)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.parent.scrollToPID == pid else { return }
+                self.parent.scrollToPID = nil
+            }
+        }
         struct ColumnDef {
             let id: NSUserInterfaceItemIdentifier
             let title: String

@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject private var prefs: AppPreferences
     @EnvironmentObject private var groupStore: ProcessGroupStore
     @State private var selectedPID: Int32?
+    @State private var processToScrollTo: Int32?
     @State private var showTerminateConfirm = false
     @State private var terminateForce = false
     /// 弹确认框时的进程身份：防止确认期间 PID 被复用后误杀新进程
@@ -45,8 +46,16 @@ struct ContentView: View {
         }
         .searchable(text: $monitor.filterText, prompt: L("search.prompt"))
         .onChange(of: selectedPID) { _, pid in
+            if processToScrollTo != pid { processToScrollTo = nil }
             monitor.inspectedPID = pid
         }
+        .onChange(of: monitor.locatedPID, initial: true) { _, pid in
+            guard let pid else { return }
+            selectedPID = pid
+            processToScrollTo = pid
+            monitor.consumeLocatedPID()
+        }
+        .alert(L("mb.process_exited"), isPresented: $monitor.locateFailed) {}
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Picker(L("settings.refresh"), selection: $monitor.refreshInterval) {
@@ -113,7 +122,7 @@ struct ContentView: View {
             Divider()
             SummaryBarView()
             Divider()
-            ProcessTableView(selectedPID: $selectedPID)
+            ProcessTableView(selectedPID: $selectedPID, scrollToPID: $processToScrollTo)
         }
     }
 

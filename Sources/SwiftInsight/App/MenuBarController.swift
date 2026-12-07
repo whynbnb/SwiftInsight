@@ -85,6 +85,11 @@ final class MenuBarController: NSObject, ObservableObject {
         let size = contentSize
         let content = MenuBarPanelView(frame: NSRect(origin: .zero, size: size), topCount: AppPreferences.shared.menuBarTopCount)
         content.onOpenMain = { [weak self] in self?.openMainWindow() }
+        content.onLocateProcess = { [weak self] process in
+            guard let self else { return }
+            self.openMainWindow()
+            self.monitor?.locateProcess(process)
+        }
         content.onQuit = { [weak self] in self?.quit() }
         panelContent = content
 
@@ -543,6 +548,7 @@ final class MenuBarController: NSObject, ObservableObject {
 
 final class MenuBarPanelView: NSView {
     var onOpenMain: (() -> Void)?
+    var onLocateProcess: ((MonitoredProcess) -> Void)?
     var onQuit: (() -> Void)?
 
     private let background = NSVisualEffectView()
@@ -873,9 +879,12 @@ final class MenuBarPanelView: NSView {
         for (i, row) in rows.enumerated() {
             if i < items.count {
                 row.isHidden = false
-                row.configure(name: items[i].process.name, value: items[i].metricLabel, empty: false)
+                let item = items[i]
+                row.configure(name: item.process.name, value: item.metricLabel) { [weak self] in
+                    self?.onLocateProcess?(item.process)
+                }
             } else {
-                row.configure(name: i == 0 ? L("mb.none") : "", value: "", empty: true)
+                row.configure(name: i == 0 ? L("mb.none") : "", value: "", action: nil)
                 row.isHidden = i > 0
             }
         }
@@ -1806,6 +1815,7 @@ private final class TopRowView: NSView {
     private let indexLabel = NSTextField(labelWithString: "")
     private let nameLabel = NSTextField(labelWithString: "")
     private let valueLabel = NSTextField(labelWithString: "")
+    private var action: (() -> Void)?
 
     init(index: Int) {
         super.init(frame: .zero)
@@ -1825,12 +1835,30 @@ private final class TopRowView: NSView {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    func configure(name: String, value: String, empty: Bool) {
+    func configure(name: String, value: String, action: (() -> Void)?) {
+        self.action = action
         nameLabel.stringValue = name
         valueLabel.stringValue = value
-        nameLabel.textColor = empty ? .tertiaryLabelColor : .labelColor
-        toolTip = empty ? nil : "\(name)  \(value)"
+        nameLabel.textColor = action == nil ? .tertiaryLabelColor : .labelColor
+        toolTip = action.map { _ in "\(name)  \(value) · \(L("mb.locate"))" }
+        setAccessibilityElement(action != nil)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("\(name) \(value)")
         needsLayout = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        action?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let action else { return false }
+        action()
+        return true
     }
     override func layout() {
         super.layout()
