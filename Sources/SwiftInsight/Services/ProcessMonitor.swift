@@ -137,6 +137,7 @@ final class ProcessMonitor: ObservableObject {
     private let displayQueue = DispatchQueue(label: "com.swiftinsight.process-display", qos: .userInitiated)
     private let historyStore = MetricsHistoryStore()
     let anomalies = AnomalyCaptureStore()
+    @Published var requestedAnomaly: UUID?
     let watches = ResourceWatchStore()
     let comparison = ResourceSnapshotStore()
     private var watchTimer: Timer?

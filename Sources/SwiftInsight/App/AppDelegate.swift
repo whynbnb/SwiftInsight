@@ -28,6 +28,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         [.banner, .list]
     }
 
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let id = UUID(uuidString: response.notification.request.identifier) else { return }
+        await MainActor.run {
+            let session = AppSession.shared
+            session.bootstrapIfNeeded()
+            session.menuBar.closePopover()
+            MainWindowCoordinator.showAnomaly(id)
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }

@@ -37,6 +37,47 @@ struct AnomalyCapture: Codable, Identifiable, Sendable {
     let startedAt: Date
     let triggers: [Trigger]
     var frames: [Frame] = []
+
+    struct Summary {
+        let peak: Frame
+        let maximumCPU: Double
+        let maximumPressure: Int
+        let topCPU: (name: String, average: Double)?
+        let topGrowth: (name: String, bytes: UInt64)?
+    }
+
+    var summary: Summary? {
+        guard let cpuPeak = frames.max(by: { $0.cpu < $1.cpu }),
+              let pressurePeak = frames.max(by: {
+                  ($0.pressure, $0.cpu) < ($1.pressure, $1.cpu)
+              }) else { return nil }
+        var cpu: [String: (name: String, total: Double, count: Int)] = [:]
+        var memory: [String: (name: String, first: UInt64, last: UInt64, count: Int)] = [:]
+        for frame in frames {
+            for app in frame.appsByCPU {
+                guard let value = app.usage.cpu else { continue }
+                var stats = cpu[app.id] ?? (app.name, 0, 0)
+                stats.total += value
+                stats.count += 1
+                cpu[app.id] = stats
+            }
+            for app in frame.appsByMemory {
+                guard let value = app.usage.memory else { continue }
+                var stats = memory[app.id] ?? (app.name, value, value, 0)
+                stats.last = value
+                stats.count += 1
+                memory[app.id] = stats
+            }
+        }
+        let topCPU = cpu.values.map { (name: $0.name, average: $0.total / Double($0.count)) }
+            .max { ($0.average, $0.name) < ($1.average, $1.name) }
+        let topGrowth = memory.values.filter { $0.count > 1 && $0.last > $0.first }
+            .map { (name: $0.name, bytes: $0.last - $0.first) }
+            .max { ($0.bytes, $0.name) < ($1.bytes, $1.name) }
+        return Summary(peak: triggers.contains(.cpu) ? cpuPeak : pressurePeak,
+                       maximumCPU: cpuPeak.cpu, maximumPressure: pressurePeak.pressure,
+                       topCPU: topCPU, topGrowth: topGrowth)
+    }
 }
 
 struct AnomalyDetector {

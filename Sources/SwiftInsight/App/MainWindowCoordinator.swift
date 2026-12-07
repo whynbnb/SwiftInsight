@@ -114,6 +114,11 @@ enum MainWindowCoordinator {
         createAndShowMainWindow()
     }
 
+    static func showAnomaly(_ id: UUID) {
+        processMonitor?.requestedAnomaly = id
+        showMainWindow()
+    }
+
     /// 复用已关闭的窗口外壳时，重新挂载 SwiftUI 根视图
     private static func ensureMainContent(for window: NSWindow) {
         guard mainHosting == nil else { return }

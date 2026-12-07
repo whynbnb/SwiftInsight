@@ -2,9 +2,11 @@ import SwiftUI
 
 struct AnomalyHistoryView: View {
     @ObservedObject var store: AnomalyCaptureStore
+    @Binding var requestedID: UUID?
     @Environment(\.dismiss) private var dismiss
     @State private var selectedID: UUID?
     @State private var frameID: UUID?
+    @State private var missingCapture = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,6 +18,9 @@ struct AnomalyHistoryView: View {
             .padding()
             if store.storageFailed {
                 Text(L("anomaly.storage_error")).foregroundStyle(.orange).padding(.bottom, 8)
+            }
+            if missingCapture {
+                Text(L("anomaly.missing")).foregroundStyle(.secondary).padding(.bottom, 8)
             }
             Divider()
             if store.captures.isEmpty {
@@ -42,7 +47,15 @@ struct AnomalyHistoryView: View {
         .frame(width: 820, height: 560)
         .onAppear {
             store.load()
-            selectedID = store.captures.first?.id
+            if selectedID == nil { selectedID = store.captures.first?.id }
+        }
+        .onChange(of: requestedID, initial: true) { _, id in
+            guard let id else { return }
+            store.load()
+            missingCapture = !store.captures.contains { $0.id == id }
+            selectedID = missingCapture ? store.captures.first?.id : id
+            frameID = nil
+            requestedID = nil
         }
         .onChange(of: selectedID) { frameID = nil }
         .onChange(of: store.captures.first?.id) { _, first in
@@ -52,21 +65,21 @@ struct AnomalyHistoryView: View {
 
     @ViewBuilder
     private func captureDetail(_ capture: AnomalyCapture) -> some View {
-        if let frame = capture.frames.first(where: { $0.id == frameID }) ?? capture.frames.last {
+        if let summary = capture.summary {
+            let frame = capture.frames.first(where: { $0.id == frameID }) ?? summary.peak
             VStack(alignment: .leading) {
                 Picker(L("anomaly.frames"), selection: $frameID) {
+                    Text(L("anomaly.peak_sample")).tag(nil as UUID?)
                     ForEach(capture.frames) { sample in
                         Text(sample.timestamp, style: .time).tag(Optional(sample.id))
                     }
-                }
-                .onChange(of: capture.frames.count, initial: true) {
-                    if frameID == nil { frameID = capture.frames.last?.id }
                 }
                 Text("CPU \(frame.cpu, specifier: "%.0f")% · \(pressureLabel(frame.pressure))")
                     .font(.callout).foregroundStyle(.secondary)
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        summaryView(summary)
                         entries(frame.appsByCPU, title: "anomaly.apps.cpu")
                         entries(frame.appsByMemory, title: "anomaly.apps.memory")
                         entries(frame.groups, title: "anomaly.groups")
@@ -77,6 +90,23 @@ struct AnomalyHistoryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             ContentUnavailableView(L("anomaly.waiting"), systemImage: "clock")
+        }
+    }
+
+    private func summaryView(_ summary: AnomalyCapture.Summary) -> some View {
+        GroupBox(L("anomaly.summary")) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(L("anomaly.peak_cpu")) \(summary.maximumCPU, specifier: "%.0f")% · \(pressureLabel(summary.maximumPressure))")
+                if let app = summary.topCPU {
+                    Text("\(L("anomaly.avg_cpu")) \(app.name) · \(app.average, specifier: "%.1f")%")
+                }
+                if let app = summary.topGrowth {
+                    let bytes = ByteCountFormatter.string(fromByteCount: Int64(clamping: app.bytes), countStyle: .memory)
+                    Text("\(L("anomaly.memory_growth")) \(app.name) · +\(bytes)")
+                }
+                Text(L("anomaly.summary_coverage")).font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

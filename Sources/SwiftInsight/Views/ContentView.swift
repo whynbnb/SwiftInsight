@@ -6,9 +6,12 @@ struct ContentView: View {
     @EnvironmentObject private var groupStore: ProcessGroupStore
     @State private var selectedPID: Int32?
     @State private var processToScrollTo: Int32?
-    @State private var showAnomalies = false
-    @State private var showWatches = false
-    @State private var showComparison = false
+    private enum Diagnostics: String, Identifiable {
+        case anomalies, watches, comparison
+        var id: Self { self }
+    }
+    @State private var diagnostics: Diagnostics?
+    @State private var anomalyToOpen: UUID?
     @State private var showTerminateConfirm = false
     @State private var terminateForce = false
     /// 弹确认框时的进程身份：防止确认期间 PID 被复用后误杀新进程
@@ -59,34 +62,43 @@ struct ContentView: View {
             monitor.consumeLocatedPID()
         }
         .alert(L("mb.process_exited"), isPresented: $monitor.locateFailed) {}
-        .sheet(isPresented: $showAnomalies) { AnomalyHistoryView(store: monitor.anomalies) }
-        .sheet(isPresented: $showWatches) {
-            ResourceWatchView(
-                store: monitor.watches, groups: groupStore,
-                selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:))
-            )
+        .onChange(of: monitor.requestedAnomaly, initial: true) { _, id in
+            guard let id else { return }
+            anomalyToOpen = id
+            diagnostics = .anomalies
+            monitor.requestedAnomaly = nil
         }
-        .sheet(isPresented: $showComparison) {
-            ResourceComparisonView(store: monitor.comparison, capture: monitor.captureComparisonSnapshot)
+        .sheet(item: $diagnostics) { item in
+            switch item {
+            case .anomalies:
+                AnomalyHistoryView(store: monitor.anomalies, requestedID: $anomalyToOpen)
+            case .watches:
+                ResourceWatchView(
+                    store: monitor.watches, groups: groupStore,
+                    selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:))
+                )
+            case .comparison:
+                ResourceComparisonView(store: monitor.comparison, capture: monitor.captureComparisonSnapshot)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    showAnomalies = true
+                    diagnostics = .anomalies
                 } label: {
                     Label(L("anomaly.title"), systemImage: "waveform.path.ecg")
                 }
                 .help(L("anomaly.title"))
 
                 Button {
-                    showWatches = true
+                    diagnostics = .watches
                 } label: {
                     Label(L("watch.title"), systemImage: "star")
                 }
                 .help(L("watch.title"))
 
                 Button {
-                    showComparison = true
+                    diagnostics = .comparison
                 } label: {
                     Label(L("compare.title"), systemImage: "rectangle.split.2x1")
                 }

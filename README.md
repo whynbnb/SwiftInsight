@@ -49,6 +49,13 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - Quit / force quit, Reveal in Finder  
 - Hold **⌃ Control** to pause **main-window** auto-refresh only, or use the toolbar **Lock Data** button (menu bar keeps sampling)
 
+### Troubleshooting
+- **Anomaly Capture**: Open the toolbar history to review peak readings and rankings; click a system notification to jump to its capture. Enabled by default under Settings → Refresh.
+- **Watch List**: Use the toolbar star to track a custom group or bundle ID and see five minutes of CPU and memory trends.
+- **Snapshot Comparison**: Save A and B from the toolbar to compare added and exited apps or groups and changes in memory use.
+- **Process disk I/O**: The detail panel shows disk throughput attributed to the process by the kernel.
+- **Menu bar rankings**: Click an entry to locate its process in the main window.
+
 ### Custom groups
 - Create your own groups in the sidebar (＋), then click one to filter the whole process list
 - **Dynamic** groups match a condition tree with **AND / OR / NOT** and **nested** groups — e.g. “browsers except this build” or “everything outside /System”
