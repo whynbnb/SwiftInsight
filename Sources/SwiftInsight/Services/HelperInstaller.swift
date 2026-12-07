@@ -54,11 +54,9 @@ enum HelperInstaller {
         // root 的 `do shell script` 往往读不了用户目录（Downloads/Desktop 等）→ Operation not permitted
         // 先用当前用户权限拷到 /tmp，再让管理员脚本只操作 /tmp 与 /usr/local
         let staging = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SwiftInsightHelper-install-\(ProcessInfo.processInfo.processIdentifier)")
+            .appendingPathComponent("SwiftInsightHelper-install-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: staging) }
         do {
-            if FileManager.default.fileExists(atPath: staging.path) {
-                try FileManager.default.removeItem(at: staging)
-            }
             try FileManager.default.copyItem(at: source, to: staging)
             try FileManager.default.setAttributes(
                 [.posixPermissions: NSNumber(value: Int16(0o755))],
@@ -72,17 +70,15 @@ enum HelperInstaller {
         let dstDir = shellQuote(installDir)
         let dst = shellQuote(installPath)
         let script = """
-        mkdir -p \(dstDir) && \
-        cp -f \(src) \(dst) && \
-        chown root:wheel \(dst) && \
-        chmod 4755 \(dst) && \
-        rm -f \(src) && \
-        \(dst) status
+        set -e
+        /bin/mkdir -p \(dstDir)
+        staging=$(/usr/bin/mktemp \(dstDir)/.SwiftInsightHelper.XXXXXX)
+        trap '/bin/rm -f "$staging"' EXIT
+        /usr/bin/install -o root -g wheel -m 4755 \(src) "$staging"
+        "$staging" status
+        /bin/mv -fh "$staging" \(dst)
         """
-        let outcome = runAdminShell(script)
-        // 若管理员脚本失败，尽量清掉暂存
-        try? FileManager.default.removeItem(at: staging)
-        return outcome
+        return runAdminShell(script)
     }
 
     /// 卸载已安装的 setuid Helper

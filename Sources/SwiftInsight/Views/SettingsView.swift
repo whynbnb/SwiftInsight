@@ -467,15 +467,15 @@ struct SettingsView: View {
                 }
 
                 HStack(spacing: 12) {
-                    Button(L("settings.helper.install_btn")) {
+                    Button(L(helperNeedsUpgrade ? "settings.helper.upgrade_btn" : "settings.helper.install_btn")) {
                         runHelperAction(.install)
                     }
-                    .disabled(helperBusy || !HelperInstaller.hasBundledHelper || monitor.privilegedHelperRoot)
+                    .disabled(helperBusy || !HelperInstaller.hasBundledHelper || (monitor.helperStatus.root && !helperNeedsUpgrade))
 
                     Button(L("settings.helper.uninstall_btn"), role: .destructive) {
                         runHelperAction(.uninstall)
                     }
-                    .disabled(helperBusy || !monitor.privilegedHelperInstalled)
+                    .disabled(helperBusy || !monitor.helperStatus.installed)
 
                     Button(L("settings.helper.recheck")) {
                         monitor.refreshHelperStatus()
@@ -557,10 +557,11 @@ struct SettingsView: View {
     }
 
     private var helperStatusText: String {
-        if monitor.privilegedHelperRoot {
+        if helperNeedsUpgrade { return L("settings.helper.legacy") }
+        if monitor.helperStatus.root {
             return L("settings.helper.ok")
         }
-        if monitor.privilegedHelperInstalled {
+        if monitor.helperStatus.installed {
             return L("settings.helper.not_root")
         }
         if HelperInstaller.hasBundledHelper {
@@ -570,9 +571,13 @@ struct SettingsView: View {
     }
 
     private var helperStatusColor: Color {
-        if monitor.privilegedHelperRoot { return .green }
+        if monitor.helperStatus.root && !helperNeedsUpgrade { return .green }
         if HelperInstaller.hasBundledHelper { return .orange }
         return .secondary
+    }
+
+    private var helperNeedsUpgrade: Bool {
+        monitor.helperStatus.root && !monitor.helperStatus.targetedSampling
     }
 
     private enum HelperAction {

@@ -114,8 +114,8 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    @Published private(set) var privilegedHelperInstalled = false
-    @Published private(set) var privilegedHelperRoot = false
+    @Published private(set) var helperStatus = PrivilegedMetricsClient.Status()
+    private var helperStatusRequest = 0
 
     private var mainTimer: Timer?
     private var iconTimer: Timer?
@@ -238,9 +238,15 @@ final class ProcessMonitor: ObservableObject {
     }
 
     func refreshHelperStatus() {
-        let status = PrivilegedMetricsClient.helperStatus()
-        privilegedHelperInstalled = status.installed
-        privilegedHelperRoot = status.root
+        helperStatusRequest &+= 1
+        let request = helperStatusRequest
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let status = PrivilegedMetricsClient.helperStatus()
+            DispatchQueue.main.async {
+                guard let self, self.helperStatusRequest == request else { return }
+                self.helperStatus = status
+            }
+        }
     }
 
     // MARK: - Custom groups

@@ -7,6 +7,12 @@ enum PrivilegedMetricsClient {
 
     static let defaultHelperPath = "/usr/local/libexec/SwiftInsightHelper"
 
+    struct Status: Equatable {
+        var installed = false
+        var root = false
+        var targetedSampling = false
+    }
+
     struct Sample {
         var resident: UInt64
         var virtual: UInt64
@@ -71,14 +77,15 @@ enum PrivilegedMetricsClient {
         HelperInstaller.hasBundledHelper
     }
 
-    static func helperStatus() -> (installed: Bool, root: Bool) {
+    static func helperStatus() -> Status {
         autoreleasepool {
-            guard let url = helperURL else { return (false, false) }
-            guard let data = run(url, arguments: ["status"], timeout: 3) else { return (true, false) }
-            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return (true, false)
+            guard let url = helperURL else { return Status(installed: isHelperInstalled) }
+            guard let data = run(url, arguments: ["status"], timeout: 3),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return Status(installed: true)
             }
-            return (true, (obj["root"] as? Bool) ?? false)
+            return Status(installed: true, root: obj["root"] as? Bool ?? false,
+                          targetedSampling: obj["targeted_sample"] as? Bool ?? false)
         }
     }
 

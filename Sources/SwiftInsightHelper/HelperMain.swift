@@ -55,6 +55,7 @@ struct SwiftInsightHelperMain {
             "uid": getuid(),
             "euid": geteuid(),
             "sensors": root,
+            "targeted_sample": true,
         ])
     }
 
