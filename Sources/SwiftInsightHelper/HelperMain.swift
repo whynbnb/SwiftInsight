@@ -5,52 +5,45 @@ import IOKit
 /// 以 root 运行时，可读取普通用户无法访问的 PROC_PIDTASKINFO，
 /// 以及 CPU 频率 / 温度（powermetrics + SMC）。
 /// 输出 JSON 行协议，供主应用合并指标。
-
-private let PROC_ALL_PIDS: Int32 = 1
-private let PROC_PIDTASKINFO: Int32 = 4
-
-@_silgen_name("proc_listpids")
-private func proc_listpids(_ type: UInt32, _ typeinfo: UInt32, _ buffer: UnsafeMutableRawPointer?, _ buffersize: Int32) -> Int32
-
-@_silgen_name("proc_pidinfo")
-private func proc_pidinfo(_ pid: Int32, _ flavor: Int32, _ arg: UInt64, _ buffer: UnsafeMutableRawPointer?, _ buffersize: Int32) -> Int32
-
-private struct proc_taskinfo {
-    var pti_virtual_size: UInt64 = 0
-    var pti_resident_size: UInt64 = 0
-    var pti_total_user: UInt64 = 0
-    var pti_total_system: UInt64 = 0
-    var pti_threads_user: UInt64 = 0
-    var pti_threads_system: UInt64 = 0
-    var pti_policy: Int32 = 0
-    var pti_faults: Int32 = 0
-    var pti_pageins: Int32 = 0
-    var pti_cow_faults: Int32 = 0
-    var pti_messages_sent: Int32 = 0
-    var pti_messages_received: Int32 = 0
-    var pti_syscalls_mach: Int32 = 0
-    var pti_syscalls_unix: Int32 = 0
-    var pti_csw: Int32 = 0
-    var pti_threadnum: Int32 = 0
-    var pti_numrunning: Int32 = 0
-    var pti_priority: Int32 = 0
-}
-
 @main
 struct SwiftInsightHelperMain {
+    private struct ProcessResponse: Encodable {
+        struct Row: Encodable {
+            let pid: Int32
+            let resident: UInt64
+            let virtual: UInt64
+            let threads: Int32
+            let userNS: UInt64
+            let systemNS: UInt64
+            let startSec: UInt64
+            let startUsec: UInt64
+
+            enum CodingKeys: String, CodingKey {
+                case pid, resident, virtual, threads
+                case userNS = "user_ns", systemNS = "system_ns"
+                case startSec = "start_sec", startUsec = "start_usec"
+            }
+        }
+
+        let root: Bool
+        let count: Int
+        let processes: [Row]
+    }
+
     static func main() {
         let args = CommandLine.arguments
         let command = args.dropFirst().first ?? "sample"
 
         switch command {
         case "sample":
-            sample()
+            let requestedPIDs = args.dropFirst(2)
+            sample(pids: requestedPIDs.isEmpty ? allPIDs() : requestedPIDs.compactMap { Int32($0) })
         case "status":
             status()
         case "sensors":
             sensors()
         default:
-            fputs("usage: SwiftInsightHelper [sample|status|sensors]\n", stderr)
+            fputs("usage: SwiftInsightHelper [sample [pid ...] | status | sensors]\n", stderr)
             exit(2)
         }
     }
@@ -65,40 +58,51 @@ struct SwiftInsightHelperMain {
         ])
     }
 
-    private static func sample() {
-        var pids = [Int32](repeating: 0, count: 8192)
-        let bytes = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, Int32(MemoryLayout<Int32>.size * pids.count))
-        guard bytes > 0 else {
-            writeJSON(["processes": [[String: Any]](), "root": geteuid() == 0])
-            return
+    private static func allPIDs() -> [Int32] {
+        var capacity = max(256, Int(proc_listallpids(nil, 0)))
+        while capacity <= Int(Int32.max) / MemoryLayout<Int32>.stride {
+            var pids = [Int32](repeating: 0, count: capacity)
+            let count = proc_listallpids(&pids, Int32(capacity * MemoryLayout<Int32>.stride))
+            guard count > 0 else { return [] }
+            if count < capacity {
+                pids.removeLast(capacity - Int(count))
+                return pids
+            }
+            capacity *= 2
         }
+        return []
+    }
 
-        let count = Int(bytes) / MemoryLayout<Int32>.size
-        var items: [[String: Any]] = []
-        items.reserveCapacity(count)
-        let taskSize = Int32(MemoryLayout<proc_taskinfo>.stride)
+    private static func sample(pids: [Int32]) {
+        var items: [ProcessResponse.Row] = []
+        items.reserveCapacity(pids.count)
+        let taskSize = Int32(MemoryLayout<proc_taskallinfo>.stride)
+        var seen: Set<Int32> = []
 
-        for i in 0..<count {
-            let pid = pids[i]
-            guard pid > 0 else { continue }
-            var info = proc_taskinfo()
-            let result = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, taskSize)
+        for pid in pids {
+            guard pid > 0, seen.insert(pid).inserted else { continue }
+            var task = proc_taskallinfo()
+            let result = proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &task, taskSize)
             guard result == taskSize else { continue }
-            items.append([
-                "pid": pid,
-                "resident": info.pti_resident_size,
-                "virtual": info.pti_virtual_size,
-                "threads": info.pti_threadnum,
-                "user_ns": info.pti_total_user,
-                "system_ns": info.pti_total_system,
-            ])
+            let info = task.ptinfo
+            items.append(ProcessResponse.Row(
+                pid: pid,
+                resident: info.pti_resident_size,
+                virtual: info.pti_virtual_size,
+                threads: info.pti_threadnum,
+                userNS: info.pti_total_user,
+                systemNS: info.pti_total_system,
+                startSec: task.pbsd.pbi_start_tvsec,
+                startUsec: task.pbsd.pbi_start_tvusec
+            ))
         }
 
-        writeJSON([
-            "root": geteuid() == 0,
-            "count": items.count,
-            "processes": items,
-        ])
+        let response = ProcessResponse(root: geteuid() == 0, count: items.count, processes: items)
+        guard let data = try? JSONEncoder().encode(response) else {
+            fputs("{\"error\":\"encode\"}\n", stderr)
+            exit(1)
+        }
+        print(String(decoding: data, as: UTF8.self))
     }
 
     /// CPU 频率 / 温度。需要 root（setuid）。

@@ -13,11 +13,28 @@ enum PrivilegedMetricsClient {
         var threads: Int
         var userTime: Double
         var systemTime: Double
+        var startTime: Date?
     }
 
-    struct Snapshot {
-        var isRoot: Bool
-        var byPID: [Int32: Sample]
+    private struct ProcessResponse: Decodable {
+        struct Row: Decodable {
+            var pid: Int32
+            var resident: UInt64
+            var virtual: UInt64
+            var threads: Int
+            var userNS: UInt64
+            var systemNS: UInt64
+            var startSec: UInt64?
+            var startUsec: UInt64?
+
+            enum CodingKeys: String, CodingKey {
+                case pid, resident, virtual, threads
+                case userNS = "user_ns", systemNS = "system_ns"
+                case startSec = "start_sec", startUsec = "start_usec"
+            }
+        }
+
+        var processes: [Row]
     }
 
     struct Sensors: Equatable {
@@ -65,30 +82,33 @@ enum PrivilegedMetricsClient {
         }
     }
 
-    static func sampleAll() -> Snapshot? {
-        autoreleasepool {
-            guard let url = helperURL else { return nil }
-            guard let data = run(url, arguments: ["sample"], timeout: 5) else { return nil }
-            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let list = obj["processes"] as? [[String: Any]] else {
-                return nil
+    static func sample(pids: [Int32]) -> [Int32: Sample] {
+        guard !pids.isEmpty else { return [:] }
+        return autoreleasepool {
+            // 旧版 Helper 会忽略额外参数，仍返回全量结果，调用方只取缺失项。
+            guard let url = helperURL,
+                  let data = run(url, arguments: ["sample"] + pids.map(String.init), timeout: 5),
+                  let response = try? JSONDecoder().decode(ProcessResponse.self, from: data) else {
+                return [:]
             }
 
+            let requested = Set(pids)
             var map: [Int32: Sample] = [:]
-            map.reserveCapacity(list.count)
-            for item in list {
-                guard let pid = int32(item["pid"]) else { continue }
-                let userNs = u64(item["user_ns"])
-                let sysNs = u64(item["system_ns"])
-                map[pid] = Sample(
-                    resident: u64(item["resident"]),
-                    virtual: u64(item["virtual"]),
-                    threads: Int(int32(item["threads"]) ?? 0),
-                    userTime: Double(userNs) / 1_000_000_000.0,
-                    systemTime: Double(sysNs) / 1_000_000_000.0
+            map.reserveCapacity(min(pids.count, response.processes.count))
+            for item in response.processes where requested.contains(item.pid) {
+                map[item.pid] = Sample(
+                    resident: item.resident,
+                    virtual: item.virtual,
+                    threads: item.threads,
+                    userTime: Double(item.userNS) / 1_000_000_000.0,
+                    systemTime: Double(item.systemNS) / 1_000_000_000.0,
+                    startTime: item.startSec.flatMap { seconds in
+                        guard seconds > 0 else { return nil }
+                        return Date(timeIntervalSince1970: Double(seconds) + Double(item.startUsec ?? 0) / 1_000_000)
+                    }
                 )
             }
-            return Snapshot(isRoot: (obj["root"] as? Bool) ?? false, byPID: map)
+            return map
         }
     }
 
@@ -161,29 +181,21 @@ enum PrivilegedMetricsClient {
             process.executableURL = url
             process.arguments = arguments
             let out = Pipe()
-            let err = Pipe()
             process.standardOutput = out
-            process.standardError = err
+            process.standardError = FileHandle.nullDevice
 
-            // 必须边跑边读：sample JSON ~60–100KB，超过管道缓冲会在 waitUntilExit 上死锁
+            // JSON 可能大于管道缓冲；等待 EOF，确保退出前读到的尾部已经写入 box。
             let outHandle = out.fileHandleForReading
-            let errHandle = err.fileHandleForReading
             let box = OutputBox()
+            let drained = DispatchSemaphore(value: 0)
 
             outHandle.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if chunk.isEmpty {
                     handle.readabilityHandler = nil
+                    drained.signal()
                 } else {
-                    box.appendOut(chunk)
-                }
-            }
-            errHandle.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                } else {
-                    box.appendErr(chunk)
+                    box.append(chunk)
                 }
             }
 
@@ -194,34 +206,28 @@ enum PrivilegedMetricsClient {
                 try process.run()
             } catch {
                 outHandle.readabilityHandler = nil
-                errHandle.readabilityHandler = nil
                 return nil
             }
 
-            if exited.wait(timeout: .now() + timeout) == .timedOut {
-                // 先温和终止，仍不退出则强杀；之后直接丢弃管道，避免 readToEnd 继续阻塞
+            let deadline = DispatchTime.now() + timeout
+            if exited.wait(timeout: deadline) == .timedOut {
                 process.terminate()
                 if exited.wait(timeout: .now() + 1) == .timedOut {
                     kill(process.processIdentifier, SIGKILL)
                     _ = exited.wait(timeout: .now() + 1)
                 }
                 outHandle.readabilityHandler = nil
-                errHandle.readabilityHandler = nil
                 try? outHandle.close()
-                try? errHandle.close()
                 return nil
             }
 
-            outHandle.readabilityHandler = nil
-            errHandle.readabilityHandler = nil
-
-            // 排空残余
-            let tailOut = outHandle.readDataToEndOfFile()
-            if !tailOut.isEmpty { box.appendOut(tailOut) }
-            _ = errHandle.readDataToEndOfFile()
+            guard drained.wait(timeout: deadline) == .success else {
+                outHandle.readabilityHandler = nil
+                return nil
+            }
 
             guard process.terminationStatus == 0 else { return nil }
-            let data = box.outData
+            let data = box.data
             return data.isEmpty ? nil : data
         }
     }
@@ -229,26 +235,14 @@ enum PrivilegedMetricsClient {
     private final class OutputBox: @unchecked Sendable {
         private let lock = NSLock()
         private var out = Data()
-        private var err = Data()
 
-        func appendOut(_ d: Data) {
+        func append(_ d: Data) {
             lock.lock(); out.append(d); lock.unlock()
         }
-        func appendErr(_ d: Data) {
-            lock.lock(); err.append(d); lock.unlock()
-        }
-        var outData: Data {
+        var data: Data {
             lock.lock(); defer { lock.unlock() }
             return out
         }
-    }
-
-    private static func u64(_ any: Any?) -> UInt64 {
-        if let v = any as? UInt64 { return v }
-        if let v = any as? Int { return UInt64(max(0, v)) }
-        if let v = any as? Double { return UInt64(max(0, v)) }
-        if let v = any as? NSNumber { return v.uint64Value }
-        return 0
     }
 
     private static func double(_ any: Any?) -> Double {
@@ -256,12 +250,5 @@ enum PrivilegedMetricsClient {
         if let v = any as? Int { return Double(v) }
         if let v = any as? NSNumber { return v.doubleValue }
         return 0
-    }
-
-    private static func int32(_ any: Any?) -> Int32? {
-        if let v = any as? Int32 { return v }
-        if let v = any as? Int { return Int32(v) }
-        if let v = any as? NSNumber { return v.int32Value }
-        return nil
     }
 }

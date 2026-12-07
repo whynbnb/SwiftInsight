@@ -103,11 +103,11 @@ final class ProcessMonitor: ObservableObject {
     private var mainTimer: Timer?
     private var iconTimer: Timer?
     private var panelTimer: Timer?
-    private var sampleWatchdog: DispatchWorkItem?
-    private var previousCPU: [Int32: (utime: Double, stime: Double, wall: TimeInterval)] = [:]
-    private var classificationCache: [Int32: (path: String, category: ProcessCategory, kind: ProcessKind, bid: String?)] = [:]
+    private var previousCPU: [Int32: ProcessSampler.CPUBaseline] = [:]
+    private var classificationCache: [Int32: ProcessSampler.Classification] = [:]
     private var usernameCache: [uid_t: String] = [:]
     private var isSampling = false
+    private var samplingGeneration = 0
     private var lastDetailScanUptime: TimeInterval = 0
     /// 打开文件扫描是重活：同一时间只允许一个扫描，且丢弃过期结果
     private var detailScanInFlight = false
@@ -337,15 +337,13 @@ final class ProcessMonitor: ObservableObject {
 
     func stop() {
         isRunning = false
+        samplingGeneration &+= 1
         mainTimer?.invalidate()
         mainTimer = nil
         iconTimer?.invalidate()
         iconTimer = nil
         panelTimer?.invalidate()
         panelTimer = nil
-        sampleWatchdog?.cancel()
-        sampleWatchdog = nil
-        isSampling = false
     }
 
     /// Control 键：仅影响主窗口自动刷新
@@ -768,13 +766,14 @@ final class ProcessMonitor: ObservableObject {
     }
 
     private func beginSample(kind: SampleKind) {
-        guard !isSampling else { return }
+        // Helper 自带超时；上一轮真正结束前不把下一轮排进采样队列。
+        guard isRunning, !isSampling else { return }
         isSampling = true
 
         let previousCPU = self.previousCPU
         let classificationCache = self.classificationCache
         let usernameCache = self.usernameCache
-        let needProcesses = (kind != .icon)
+        let generation = samplingGeneration
         // 面板轨：不调 helper sample（spawn+JSON 贵）；仅主窗口用特权补全
         let useHelper = (kind == .full)
 
@@ -785,20 +784,18 @@ final class ProcessMonitor: ObservableObject {
                 }
                 let sensors = PrivilegedMetricsClient.currentSensors()
                 PrivilegedMetricsClient.refreshSensorsAsync()
-                if needProcesses {
-                    let privileged = useHelper ? PrivilegedMetricsClient.sampleAll() : nil
-                    return ProcessSampler.collect(
-                        previousCPU: previousCPU,
-                        classificationCache: classificationCache,
-                        usernameCache: usernameCache,
-                        privileged: privileged,
-                        sensors: sensors
-                    )
-                }
-                return ProcessSampler.collectMetricsOnly()
+                return ProcessSampler.collect(
+                    previousCPU: previousCPU,
+                    classificationCache: classificationCache,
+                    usernameCache: usernameCache,
+                    useHelper: useHelper,
+                    sensors: sensors
+                )
             }
             DispatchQueue.main.async {
                 guard let self else { return }
+                defer { self.isSampling = false }
+                guard self.isRunning, self.samplingGeneration == generation else { return }
                 switch kind {
                 case .icon:
                     self.applyIconSnapshot(snapshot)
@@ -809,51 +806,25 @@ final class ProcessMonitor: ObservableObject {
                 }
             }
         }
-
-        sampleWatchdog?.cancel()
-        let watchdog = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            if self.isSampling {
-                self.isSampling = false
-            }
-        }
-        sampleWatchdog = watchdog
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: watchdog)
-    }
-
-    private func finishSample() {
-        isSampling = false
-        sampleWatchdog?.cancel()
-        sampleWatchdog = nil
     }
 
     /// 图标轨：只在 1% 分桶变化时发布，避免隐藏主窗口 SwiftUI 空转
     private func applyIconSnapshot(_ snapshot: ProcessSampler.Snapshot) {
         // 采样期间窗口 / 面板可能已打开：丢弃过期的轻量快照，避免覆盖全量指标
-        guard !mainWindowVisible, !menuBarPanelVisible else {
-            finishSample()
-            return
-        }
+        guard !mainWindowVisible, !menuBarPanelVisible else { return }
         let cpu = Int(snapshot.systemMetrics.cpuUsed.rounded())
         let mem = Int(snapshot.systemMetrics.memoryUsedPercent.rounded())
-        if cpu == lastIconCPUBucket, mem == lastIconMemBucket {
-            finishSample()
-            return
-        }
+        if cpu == lastIconCPUBucket, mem == lastIconMemBucket { return }
         lastIconCPUBucket = cpu
         lastIconMemBucket = mem
         // 不碰 lastUpdate，减少无关 @Published 广播
         systemMetrics = snapshot.systemMetrics
-        finishSample()
     }
 
     /// 面板轨：系统指标 + 菜单栏 Top（不写 processes，避免隐藏主窗口列表重绘）
     private func applyPanelSnapshot(_ snapshot: ProcessSampler.Snapshot) {
         // 面板在采样期间已关闭：丢弃，避免重新写回已释放的数据
-        guard menuBarPanelVisible else {
-            finishSample()
-            return
-        }
+        guard menuBarPanelVisible else { return }
         previousCPU = snapshot.previousCPU
         classificationCache = snapshot.classificationCache
         let liveUIDs = Set(snapshot.processes.map(\.uid))
@@ -864,16 +835,12 @@ final class ProcessMonitor: ObservableObject {
         lastProcessSample = snapshot.processes
         publishMenuBarTops(from: snapshot.processes)
         // 进程差分缓存留在 previousCPU；不发布完整 processes / 主窗口 rankings
-        finishSample()
     }
 
     /// 主窗口全量
     private func applyFullSnapshot(_ snapshot: ProcessSampler.Snapshot) {
         // 采样期间主窗口已关闭：丢弃结果，避免把刚释放的进程快照又写回来
-        guard mainWindowVisible else {
-            finishSample()
-            return
-        }
+        guard mainWindowVisible else { return }
         previousCPU = snapshot.previousCPU
         classificationCache = snapshot.classificationCache
         let liveUIDs = Set(snapshot.processes.map(\.uid))
@@ -902,7 +869,6 @@ final class ProcessMonitor: ObservableObject {
         recomputeDisplayedNow()
         recomputeGroupCounts()
         refreshInspectedDetail(force: false)
-        finishSample()
     }
 
     private func publishMenuBarTops(from processes: [MonitoredProcess]) {
@@ -1064,11 +1030,26 @@ final class ProcessMonitor: ObservableObject {
 // MARK: - Background sampler
 
 private enum ProcessSampler {
+    struct CPUBaseline {
+        let userTime: Double
+        let systemTime: Double
+        let wall: TimeInterval
+        let startTime: Date?
+    }
+
+    struct Classification {
+        let path: String
+        let name: String
+        let category: ProcessCategory
+        let kind: ProcessKind
+        let bundleID: String?
+    }
+
     struct Snapshot {
         var processes: [MonitoredProcess]
         var summary: ResourceSummary
-        var previousCPU: [Int32: (utime: Double, stime: Double, wall: TimeInterval)]
-        var classificationCache: [Int32: (path: String, category: ProcessCategory, kind: ProcessKind, bid: String?)]
+        var previousCPU: [Int32: CPUBaseline]
+        var classificationCache: [Int32: Classification]
         var usernameCache: [uid_t: String]
         var systemMetrics: SystemMetrics
         var timestamp: Date
@@ -1094,20 +1075,18 @@ private enum ProcessSampler {
     }
 
     static func collect(
-        previousCPU: [Int32: (utime: Double, stime: Double, wall: TimeInterval)],
-        classificationCache: [Int32: (path: String, category: ProcessCategory, kind: ProcessKind, bid: String?)],
+        previousCPU: [Int32: CPUBaseline],
+        classificationCache: [Int32: Classification],
         usernameCache: [uid_t: String],
-        privileged: PrivilegedMetricsClient.Snapshot? = nil,
+        useHelper: Bool = false,
         sensors: PrivilegedMetricsClient.Sensors = .init()
     ) -> Snapshot {
         let now = Date()
-        let wallNow = ProcessInfo.processInfo.systemUptime
         var systemMetrics = SystemMetricsCollector.sample()
         PrivilegedMetricsClient.applySensors(sensors, to: &systemMetrics)
 
-        var pids = [Int32](repeating: 0, count: 8192)
-        let count = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, Int32(MemoryLayout<Int32>.size * pids.count))
-        guard count > 0 else {
+        let identities = processIdentities()
+        guard !identities.isEmpty else {
             return Snapshot(
                 processes: [],
                 summary: ResourceSummary(),
@@ -1119,98 +1098,109 @@ private enum ProcessSampler {
             )
         }
 
-        let pidCount = min(Int(count) / MemoryLayout<Int32>.size, pids.count)
         var result: [MonitoredProcess] = []
-        result.reserveCapacity(pidCount)
-        var newSummary = ResourceSummary()
-        var seen: Set<Int32> = []
-        var newPrev: [Int32: (utime: Double, stime: Double, wall: TimeInterval)] = [:]
-        var newClassCache = classificationCache
+        result.reserveCapacity(identities.count)
+        var missingPIDs: [Int32] = []
+        var newClassCache: [Int32: Classification] = [:]
+        newClassCache.reserveCapacity(identities.count)
         var newUserCache = usernameCache
-        // 复用路径缓冲：每个进程不再单独分配 MAXPATHLEN
         var pathBuffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        var task = proc_taskallinfo()
+        let taskSize = Int32(MemoryLayout<proc_taskallinfo>.stride)
+        let localWall = ProcessInfo.processInfo.systemUptime
 
-        for i in 0..<pidCount {
-            let pid = pids[i]
-            guard pid > 0, !seen.contains(pid) else { continue }
-            seen.insert(pid)
-
-            guard let info = taskInfo(for: pid, privileged: privileged?.byPID[pid]) else { continue }
-
-            let path = processPath(pid: pid, buffer: &pathBuffer)
-            let name = processName(path: path, fallback: info.name)
-
-            let bid: String?
-            let category: ProcessCategory
-            let kind: ProcessKind
-
-            if let c = newClassCache[pid], c.path == path {
-                bid = c.bid
-                category = c.category
-                kind = c.kind
-            } else {
-                let resolvedBID = ProcessClassifier.bundleIdentifier(forPath: path)
-                let classified = ProcessClassifier.classify(path: path, name: name, bundleID: resolvedBID)
-                bid = resolvedBID
-                category = classified.0
-                kind = classified.1
-                newClassCache[pid] = (path, category, kind, bid)
+        for identity in identities {
+            let pid = identity.pid
+            guard newClassCache[pid] == nil else { continue }
+            let localMetrics = proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &task, taskSize) == taskSize
+            if localMetrics, let startTime = identity.startTime, bsdStartTime(task.pbsd) != startTime {
+                // 批量枚举后 PID 已被复用，下轮再采新进程。
+                continue
             }
-
-            let utime = info.userTime
-            let stime = info.systemTime
-            let cpu: Double
-            let cpuAvailable: Bool
-            if !info.metricsAvailable {
-                cpu = 0
-                cpuAvailable = false
-            } else if let prev = previousCPU[pid] {
-                let dUser = utime - prev.utime
-                let dSys = stime - prev.stime
-                let dWall = wallNow - prev.wall
-                if dWall > 0 {
-                    cpu = max(0, (dUser + dSys) / dWall * 100.0)
+            let cached = classificationCache[pid]
+            let path = processPath(pid: pid, cachedPath: cached?.path, buffer: &pathBuffer)
+            let classification: Classification
+            if let cached, !path.isEmpty, cached.path == path {
+                classification = cached
+            } else {
+                let fallbackName = path.isEmpty ? (bsdIdentity(for: pid)?.name ?? identity.name) : identity.name
+                let name = processName(path: path, fallback: fallbackName.isEmpty ? "(\(pid))" : fallbackName)
+                if let cached, cached.path == path, cached.name == name {
+                    classification = cached
                 } else {
-                    cpu = 0
+                    let bundleID = ProcessClassifier.bundleIdentifier(forPath: path)
+                    let (category, kind) = ProcessClassifier.classify(path: path, name: name, bundleID: bundleID)
+                    classification = Classification(path: path, name: name, category: category, kind: kind, bundleID: bundleID)
                 }
-                cpuAvailable = true
-            } else {
-                // 首帧尚无差分，显示 0.0%（已采到时间基线，不是权限失败）
-                cpu = 0
-                cpuAvailable = true
             }
-            if info.metricsAvailable {
-                newPrev[pid] = (utime, stime, wallNow)
+            newClassCache[pid] = classification
+
+            if useHelper, !localMetrics {
+                missingPIDs.append(pid)
             }
 
-            let user = username(for: info.uid, cache: &newUserCache)
-
+            let metrics = task.ptinfo
             let process = MonitoredProcess(
                 pid: pid,
-                name: name,
-                path: path,
-                bundleIdentifier: bid,
-                category: category,
-                kind: kind,
-                cpuPercent: cpu,
-                memoryBytes: info.residentSize,
-                virtualMemoryBytes: info.virtualSize,
-                threadCount: info.threadCount,
-                userTime: utime,
-                systemTime: stime,
-                ppid: info.ppid,
-                uid: info.uid,
-                username: user,
-                startTime: info.startTime,
-                cpuAvailable: cpuAvailable,
-                memoryAvailable: info.metricsAvailable,
-                metricsFromHelper: info.metricsFromHelper
+                name: classification.name,
+                path: classification.path,
+                bundleIdentifier: classification.bundleID,
+                category: classification.category,
+                kind: classification.kind,
+                cpuPercent: 0,
+                memoryBytes: localMetrics ? metrics.pti_resident_size : 0,
+                virtualMemoryBytes: localMetrics ? metrics.pti_virtual_size : 0,
+                threadCount: localMetrics ? Int(metrics.pti_threadnum) : 0,
+                userTime: localMetrics ? Double(metrics.pti_total_user) / 1_000_000_000 : 0,
+                systemTime: localMetrics ? Double(metrics.pti_total_system) / 1_000_000_000 : 0,
+                ppid: identity.ppid,
+                uid: identity.uid,
+                username: username(for: identity.uid, cache: &newUserCache),
+                startTime: identity.startTime,
+                cpuAvailable: localMetrics,
+                memoryAvailable: localMetrics,
+                metricsFromHelper: false
             )
             result.append(process)
-            newSummary.add(process)
         }
 
-        newClassCache = newClassCache.filter { seen.contains($0.key) }
+        let helperWall = ProcessInfo.processInfo.systemUptime
+        let privileged = PrivilegedMetricsClient.sample(pids: missingPIDs)
+        var threadBuffer = [UInt64](repeating: 0, count: 1024)
+        var newPrev: [Int32: CPUBaseline] = [:]
+        newPrev.reserveCapacity(result.count)
+        var newSummary = ResourceSummary()
+        for index in result.indices {
+            var process = result[index]
+            if !process.cpuAvailable, let sample = privileged[process.pid],
+               sample.startTime == nil || sample.startTime == process.startTime {
+                process.memoryBytes = sample.resident
+                process.virtualMemoryBytes = sample.virtual
+                process.threadCount = max(1, sample.threads)
+                process.userTime = sample.userTime
+                process.systemTime = sample.systemTime
+                process.cpuAvailable = true
+                process.memoryAvailable = true
+                process.metricsFromHelper = true
+            }
+            if process.threadCount <= 0 {
+                process.threadCount = listThreadCount(for: process.pid, buffer: &threadBuffer)
+            }
+            if process.cpuAvailable {
+                let wall = process.metricsFromHelper ? helperWall : localWall
+                if let previous = previousCPU[process.pid], previous.startTime == process.startTime,
+                   process.userTime >= previous.userTime, process.systemTime >= previous.systemTime,
+                   wall > previous.wall {
+                    let elapsedCPU = (process.userTime - previous.userTime) + (process.systemTime - previous.systemTime)
+                    process.cpuPercent = elapsedCPU / (wall - previous.wall) * 100
+                }
+                newPrev[process.pid] = CPUBaseline(
+                    userTime: process.userTime, systemTime: process.systemTime, wall: wall, startTime: process.startTime
+                )
+            }
+            result[index] = process
+            newSummary.add(process)
+        }
 
         return Snapshot(
             processes: result,
@@ -1223,180 +1213,132 @@ private enum ProcessSampler {
         )
     }
 
-    private struct RawTaskInfo {
-        var name: String
-        var residentSize: UInt64
-        var virtualSize: UInt64
-        var threadCount: Int
+    private struct ProcessIdentity {
+        var pid: Int32
         var ppid: Int32
         var uid: uid_t
-        var userTime: Double
-        var systemTime: Double
+        var name: String
         var startTime: Date?
-        /// PROC_PIDTASKINFO 是否成功（失败时 CPU/内存不可用）
-        var metricsAvailable: Bool
-        /// 是否由 root helper 补全
-        var metricsFromHelper: Bool
     }
 
-    private static func taskInfo(for pid: Int32, privileged: PrivilegedMetricsClient.Sample? = nil) -> RawTaskInfo? {
-        // 1) 完整 bsdinfo  2) short bsdinfo  3) sysctl(kinfo_proc)
-        // 许多系统/特权进程对 PROC_PIDTBSDINFO 会失败；旧逻辑直接丢弃后列表只剩当前用户进程
-        var uid: uid_t = 0
-        var ppid: Int32 = 0
-        var name = ""
-        var start: Date?
-        var gotIdentity = false
-
-        var bsdInfo = proc_bsdinfo()
-        let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsdInfo, bsdSize) == bsdSize {
-            uid = bsdInfo.pbi_uid
-            ppid = Int32(bsdInfo.pbi_ppid)
-            name = cString(from: bsdInfo.pbi_name, capacity: Int(MAXCOMLEN) * 2)
-            if name.isEmpty {
-                name = cString(from: bsdInfo.pbi_comm, capacity: Int(MAXCOMLEN))
-            }
-            let sec = TimeInterval(bsdInfo.pbi_start_tvsec)
-            start = sec > 0 ? Date(timeIntervalSince1970: sec) : nil
-            gotIdentity = true
-        } else {
-            var shortInfo = proc_bsdshortinfo()
-            let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.stride)
-            if proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &shortInfo, shortSize) == shortSize {
-                uid = shortInfo.pbsi_uid
-                ppid = Int32(shortInfo.pbsi_ppid)
-                name = cString(from: shortInfo.pbsi_comm, capacity: Int(MAXCOMLEN))
-                gotIdentity = true
-            } else if let kinfo = kinfoProc(for: pid) {
-                uid = kinfo.uid
-                ppid = kinfo.ppid
-                name = kinfo.name
-                start = kinfo.start
-                gotIdentity = true
+    private static func processIdentities() -> [ProcessIdentity] {
+        // 一次取出所有进程的 PID、PPID、UID 与启动时间，代替逐 PID 读取 BSD 信息。
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var bytes = 0
+        if sysctl(&mib, 3, nil, &bytes, nil, 0) == 0, bytes >= stride {
+            var capacity = bytes / stride + 32
+            // 两次查询之间可能有新进程，缓冲不足时扩容重试。
+            for _ in 0..<3 {
+                bytes = capacity * stride
+                var error: Int32 = 0
+                let entries = [kinfo_proc](unsafeUninitializedCapacity: capacity) { buffer, count in
+                    if sysctl(&mib, 3, buffer.baseAddress, &bytes, nil, 0) == 0 {
+                        count = bytes / stride
+                    } else {
+                        error = errno
+                        count = 0
+                    }
+                }
+                if error == 0, !entries.isEmpty {
+                    return entries.lazy.filter { $0.kp_proc.p_pid > 0 }.map(identity(from:))
+                }
+                guard error == ENOMEM else { break }
+                capacity *= 2
             }
         }
 
-        guard gotIdentity else { return nil }
-
-        var resident: UInt64 = 0
-        var virtual: UInt64 = 0
-        var threads = 0
-        var userT: Double = 0
-        var sysT: Double = 0
-        var metricsAvailable = false
-        var metricsFromHelper = false
-
-        var taskInfo = proc_taskinfo()
-        let taskSize = Int32(MemoryLayout<proc_taskinfo>.stride)
-        if proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, taskSize) == taskSize {
-            resident = taskInfo.pti_resident_size
-            virtual = taskInfo.pti_virtual_size
-            threads = Int(taskInfo.pti_threadnum)
-            userT = Double(taskInfo.pti_total_user) / 1_000_000_000.0
-            sysT = Double(taskInfo.pti_total_system) / 1_000_000_000.0
-            metricsAvailable = true
-            metricsFromHelper = false
-        } else if let privileged {
-            // root helper 补全：普通用户读不到的系统保护进程
-            resident = privileged.resident
-            virtual = privileged.virtual
-            threads = max(1, privileged.threads)
-            userT = privileged.userTime
-            sysT = privileged.systemTime
-            metricsAvailable = true
-            metricsFromHelper = true
-        }
-
-        // 受限进程常读不到 taskinfo；线程数尽量回退，CPU/内存标为不可用
-        if !metricsAvailable || threads <= 0 {
-            if let listed = listThreadCount(for: pid), listed > 0 {
-                threads = listed
-            } else if threads <= 0 {
-                threads = 1
+        // 批量接口不可用时，保留逐进程查询路径。
+        var capacity = max(256, Int(proc_listallpids(nil, 0)))
+        while capacity <= Int(Int32.max) / MemoryLayout<Int32>.stride {
+            var pids = [Int32](repeating: 0, count: capacity)
+            let count = proc_listallpids(&pids, Int32(capacity * MemoryLayout<Int32>.stride))
+            guard count > 0 else { return [] }
+            if count < capacity {
+                return pids.prefix(Int(count)).compactMap { pid in
+                    guard pid > 0 else { return nil }
+                    let bsd = bsdIdentity(for: pid)
+                    if bsd?.startTime != nil { return bsd }
+                    return kinfoIdentity(for: pid) ?? bsd
+                }
             }
+            capacity *= 2
         }
+        return []
+    }
 
-        return RawTaskInfo(
-            name: name.isEmpty ? "(\(pid))" : name,
-            residentSize: resident,
-            virtualSize: virtual,
-            threadCount: threads,
-            ppid: ppid,
-            uid: uid,
-            userTime: userT,
-            systemTime: sysT,
-            startTime: start,
-            metricsAvailable: metricsAvailable,
-            metricsFromHelper: metricsFromHelper
+    private static func identity(from info: kinfo_proc) -> ProcessIdentity {
+        let start = info.kp_proc.p_starttime
+        return ProcessIdentity(
+            pid: info.kp_proc.p_pid,
+            ppid: info.kp_eproc.e_ppid,
+            uid: info.kp_eproc.e_ucred.cr_uid,
+            name: cString(from: info.kp_proc.p_comm),
+            startTime: start.tv_sec > 0 ? Date(timeIntervalSince1970: Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000) : nil
         )
+    }
+
+    private static func bsdIdentity(for pid: Int32) -> ProcessIdentity? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size {
+            let name = cString(from: info.pbi_name)
+            return ProcessIdentity(
+                pid: pid,
+                ppid: Int32(info.pbi_ppid),
+                uid: info.pbi_uid,
+                name: name.isEmpty ? cString(from: info.pbi_comm) : name,
+                startTime: bsdStartTime(info)
+            )
+        }
+        var short = proc_bsdshortinfo()
+        let shortSize = Int32(MemoryLayout<proc_bsdshortinfo>.stride)
+        guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &short, shortSize) == shortSize else { return nil }
+        return ProcessIdentity(
+            pid: pid, ppid: Int32(short.pbsi_ppid), uid: short.pbsi_uid,
+            name: cString(from: short.pbsi_comm), startTime: nil
+        )
+    }
+
+    private static func bsdStartTime(_ info: proc_bsdinfo) -> Date? {
+        guard info.pbi_start_tvsec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
     }
 
     /// 通过线程 ID 列表估算线程数（taskinfo 不可用时的回退）
-    private static func listThreadCount(for pid: Int32) -> Int? {
-        var buffer = [UInt64](repeating: 0, count: 1024)
-        let bytes = proc_pidinfo(
-            pid,
-            PROC_PIDLISTTHREADS,
-            0,
-            &buffer,
-            Int32(buffer.count * MemoryLayout<UInt64>.size)
-        )
-        guard bytes > 0 else { return nil }
-        return Int(bytes) / MemoryLayout<UInt64>.size
+    private static func listThreadCount(for pid: Int32, buffer: inout [UInt64]) -> Int {
+        let size = Int32(buffer.count * MemoryLayout<UInt64>.stride)
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &buffer, size)
+        return max(1, Int(bytes) / MemoryLayout<UInt64>.stride)
     }
 
-    private static func cString<T>(from value: T, capacity: Int) -> String {
-        withUnsafePointer(to: value) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: capacity) {
-                String(cString: $0)
-            }
+    private static func cString<T>(from value: T) -> String {
+        withUnsafeBytes(of: value) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
         }
     }
 
-    private struct KinfoIdentity {
-        var uid: uid_t
-        var ppid: Int32
-        var name: String
-        var start: Date?
+    private static func kinfoIdentity(for pid: Int32) -> ProcessIdentity? {
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        var info = kinfo_proc()
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var bytes = stride
+        guard sysctl(&mib, 4, &info, &bytes, nil, 0) == 0, bytes == stride else { return nil }
+        return identity(from: info)
     }
 
-    /// sysctl(KERN_PROC_PID) 兜底
-    private static func kinfoProc(for pid: Int32) -> KinfoIdentity? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        var size = 0
-        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size >= MemoryLayout<kinfo_proc>.stride else {
-            return nil
-        }
-
-        var kp = kinfo_proc()
-        var bufferSize = MemoryLayout<kinfo_proc>.stride
-        guard sysctl(&mib, 4, &kp, &bufferSize, nil, 0) == 0, bufferSize >= MemoryLayout<kinfo_proc>.stride else {
-            return nil
-        }
-
-        let uid = kp.kp_eproc.e_ucred.cr_uid
-        let ppid = kp.kp_eproc.e_ppid
-        let name = withUnsafePointer(to: kp.kp_proc.p_comm) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
-                String(cString: $0)
-            }
-        }
-        let sec = TimeInterval(kp.kp_proc.p_starttime.tv_sec)
-        let start = sec > 0 ? Date(timeIntervalSince1970: sec) : nil
-        return KinfoIdentity(uid: uid, ppid: ppid, name: name, start: start)
-    }
-
-    private static func processPath(pid: Int32, buffer: inout [CChar]) -> String {
-        guard !buffer.isEmpty else { return "" }
+    private static func processPath(pid: Int32, cachedPath: String?, buffer: inout [CChar]) -> String {
         let ret = proc_pidpath(pid, &buffer, UInt32(buffer.count))
         guard ret > 0 else { return "" }
         return buffer.withUnsafeBufferPointer { ptr in
             guard let base = ptr.baseAddress else { return "" }
-            let limit = min(Int(ret), ptr.count)
-            var end = 0
-            while end < limit, ptr[end] != 0 { end += 1 }
-            let bytes = UnsafeRawBufferPointer(start: base, count: end)
+            let bytes = UnsafeRawBufferPointer(start: base, count: min(Int(ret), ptr.count))
+            // 每轮核对真实路径（同 PID 也可能 exec）；稳定进程直接复用已有字符串。
+            if let cachedPath, cachedPath.utf8.withContiguousStorageIfAvailable({ cached in
+                cached.count == bytes.count && memcmp(cached.baseAddress, base, bytes.count) == 0
+            }) == true {
+                return cachedPath
+            }
             return String(decoding: bytes, as: UTF8.self)
         }
     }
@@ -1440,96 +1382,4 @@ private enum ProcessSampler {
         cache[uid] = name
         return name
     }
-}
-
-// MARK: - Darwin helpers
-
-import Darwin.sys.sysctl
-
-private let PROC_ALL_PIDS: Int32 = 1
-private let PROC_PIDTBSDINFO: Int32 = 3
-private let PROC_PIDTASKINFO: Int32 = 4
-private let PROC_PIDLISTTHREADS: Int32 = 6
-private let PROC_PIDT_SHORTBSDINFO: Int32 = 13
-private let MAXCOMLEN: Int32 = 16
-
-@_silgen_name("proc_listpids")
-private func proc_listpids(_ type: UInt32, _ typeinfo: UInt32, _ buffer: UnsafeMutableRawPointer?, _ buffersize: Int32) -> Int32
-
-@_silgen_name("proc_pidinfo")
-private func proc_pidinfo(_ pid: Int32, _ flavor: Int32, _ arg: UInt64, _ buffer: UnsafeMutableRawPointer?, _ buffersize: Int32) -> Int32
-
-@_silgen_name("proc_pidpath")
-private func proc_pidpath(_ pid: Int32, _ buffer: UnsafeMutableRawPointer?, _ buffersize: UInt32) -> Int32
-
-private struct proc_bsdinfo {
-    var pbi_flags: UInt32 = 0
-    var pbi_status: UInt32 = 0
-    var pbi_xstatus: UInt32 = 0
-    var pbi_pid: UInt32 = 0
-    var pbi_ppid: UInt32 = 0
-    var pbi_uid: uid_t = 0
-    var pbi_gid: gid_t = 0
-    var pbi_ruid: uid_t = 0
-    var pbi_rgid: gid_t = 0
-    var pbi_svuid: uid_t = 0
-    var pbi_svgid: gid_t = 0
-    var rfu_1: UInt32 = 0
-    var pbi_comm: (CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
-                   CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar) =
-        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    var pbi_name: (CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
-                   CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
-                   CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
-                   CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar) =
-        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    var pbi_nfiles: UInt32 = 0
-    var pbi_pgid: UInt32 = 0
-    var pbi_pjobc: UInt32 = 0
-    var e_tdev: UInt32 = 0
-    var e_tpgid: UInt32 = 0
-    var pbi_nice: Int32 = 0
-    var pbi_start_tvsec: UInt64 = 0
-    var pbi_start_tvusec: UInt64 = 0
-}
-
-/// 与 sys/proc_info.h 中 struct proc_bsdshortinfo 对齐
-private struct proc_bsdshortinfo {
-    var pbsi_pid: UInt32 = 0
-    var pbsi_ppid: UInt32 = 0
-    var pbsi_pgid: UInt32 = 0
-    var pbsi_status: UInt32 = 0
-    var pbsi_comm: (CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar,
-                    CChar, CChar, CChar, CChar, CChar, CChar, CChar, CChar) =
-        (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    var pbsi_flags: UInt32 = 0
-    var pbsi_uid: uid_t = 0
-    var pbsi_gid: gid_t = 0
-    var pbsi_ruid: uid_t = 0
-    var pbsi_rgid: gid_t = 0
-    var pbsi_svuid: uid_t = 0
-    var pbsi_svgid: gid_t = 0
-    var pbsi_rfu: UInt32 = 0
-}
-
-private struct proc_taskinfo {
-    var pti_virtual_size: UInt64 = 0
-    var pti_resident_size: UInt64 = 0
-    var pti_total_user: UInt64 = 0
-    var pti_total_system: UInt64 = 0
-    var pti_threads_user: UInt64 = 0
-    var pti_threads_system: UInt64 = 0
-    var pti_policy: Int32 = 0
-    var pti_faults: Int32 = 0
-    var pti_pageins: Int32 = 0
-    var pti_cow_faults: Int32 = 0
-    var pti_messages_sent: Int32 = 0
-    var pti_messages_received: Int32 = 0
-    var pti_syscalls_mach: Int32 = 0
-    var pti_syscalls_unix: Int32 = 0
-    var pti_csw: Int32 = 0
-    var pti_threadnum: Int32 = 0
-    var pti_numrunning: Int32 = 0
-    var pti_priority: Int32 = 0
 }
