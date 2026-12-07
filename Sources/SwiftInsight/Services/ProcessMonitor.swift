@@ -139,6 +139,7 @@ final class ProcessMonitor: ObservableObject {
     let anomalies = AnomalyCaptureStore()
     @Published var requestedAnomaly: UUID?
     let watches = ResourceWatchStore()
+    @Published var requestedWatch: String?
     let comparison = ResourceSnapshotStore()
     private var watchTimer: Timer?
     private var watchTargetsCancellable: AnyCancellable?
@@ -378,6 +379,7 @@ final class ProcessMonitor: ObservableObject {
         comparison.complete(nil)
         watchTimer?.invalidate()
         watchTimer = nil
+        watches.resetAlertStates()
         finishAnomaly()
         anomalyDetector = AnomalyDetector()
         samplingGeneration &+= 1
@@ -1080,7 +1082,7 @@ final class ProcessMonitor: ObservableObject {
                 if !watchValues.isEmpty, self.watches.targets == watchTargets,
                    sampledGroups == nil || sampledGroups == self.groupDefinitions {
                     self.lastWatchSample = snapshot.uptime
-                    self.watches.record(watchValues, at: snapshot.timestamp)
+                    self.watches.record(watchValues, at: snapshot.timestamp, uptime: snapshot.uptime)
                 }
                 if let captureID, self.activeAnomaly?.id == captureID, let frame,
                    AppPreferences.shared.anomalyCaptureEnabled {

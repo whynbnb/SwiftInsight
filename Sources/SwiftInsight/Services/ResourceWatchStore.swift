@@ -1,5 +1,14 @@
 import Combine
 import Foundation
+import UserNotifications
+
+struct ResourceWatchAlert: Codable, Equatable {
+    var cpuPercent: Double?
+    var memoryGiB: Double?
+    var seconds = 15
+
+    var isEnabled: Bool { cpuPercent != nil || memoryGiB != nil }
+}
 
 struct ResourceWatchTarget: Codable, Hashable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case group, application }
@@ -69,14 +78,77 @@ final class ResourceWatchStore: ObservableObject {
     static let interval: TimeInterval = 5
     static let historyLength: TimeInterval = 300
     private static let defaultsKey = "resourceWatchTargets"
+    private static let alertsKey = "resourceWatchAlerts"
+    nonisolated static let notificationTargetKey = "watchTarget"
     private let defaults: UserDefaults
     @Published private(set) var targets: [ResourceWatchTarget]
     @Published private(set) var history: [String: [Sample]] = [:]
+    @Published private(set) var alerts: [String: ResourceWatchAlert]
+    @Published private(set) var lastAlerts: [String: Date] = [:]
+    private var alertStates: [String: AlertState] = [:]
+
+    private struct AlertState {
+        var cpuSince: TimeInterval?
+        var memorySince: TimeInterval?
+        var recoveredSince: TimeInterval?
+        var lastSample: TimeInterval?
+        var notified = false
+
+        mutating func evaluate(_ rule: ResourceWatchAlert, usage: ResourceUsage, at uptime: TimeInterval) -> [String] {
+            if let lastSample, uptime - lastSample > 15 {
+                cpuSince = nil
+                memorySince = nil
+                recoveredSince = nil
+            }
+            lastSample = uptime
+            let memoryGiB = usage.memory.map { Double($0) / 1_073_741_824 }
+            if notified {
+                let cpuRecovered = rule.cpuPercent.map { threshold in usage.cpu.map { $0 < threshold * 0.9 } ?? false } ?? true
+                let memoryRecovered = rule.memoryGiB.map { threshold in memoryGiB.map { $0 < threshold * 0.9 } ?? false } ?? true
+                if cpuRecovered && memoryRecovered {
+                    let start = recoveredSince ?? uptime
+                    recoveredSince = start
+                    if uptime - start >= 10 { notified = false }
+                } else {
+                    recoveredSince = nil
+                }
+                return []
+            }
+
+            var reasons: [String] = []
+            if let threshold = rule.cpuPercent, let cpu = usage.cpu, cpu >= threshold {
+                let start = cpuSince ?? uptime
+                cpuSince = start
+                if uptime - start >= Double(rule.seconds) { reasons.append(String(format: "CPU %.1f%%", cpu)) }
+            } else {
+                cpuSince = nil
+            }
+            if let threshold = rule.memoryGiB, let memoryGiB, memoryGiB >= threshold {
+                let start = memorySince ?? uptime
+                memorySince = start
+                if uptime - start >= Double(rule.seconds) {
+                    reasons.append(String(format: "%@ %.2f GiB", L("metric.memory"), memoryGiB))
+                }
+            } else {
+                memorySince = nil
+            }
+            if !reasons.isEmpty {
+                notified = true
+                cpuSince = nil
+                memorySince = nil
+                recoveredSince = nil
+            }
+            return reasons
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         targets = defaults.data(forKey: Self.defaultsKey)
             .flatMap { try? JSONDecoder().decode([ResourceWatchTarget].self, from: $0) } ?? []
+        alerts = defaults.data(forKey: Self.alertsKey)
+            .flatMap { try? JSONDecoder().decode([String: ResourceWatchAlert].self, from: $0) } ?? [:]
+        if alerts.values.contains(where: \.isEnabled) { AnomalyCaptureStore.requestNotifications() }
     }
 
     func add(_ target: ResourceWatchTarget) {
@@ -88,10 +160,24 @@ final class ResourceWatchStore: ObservableObject {
     func remove(_ target: ResourceWatchTarget) {
         targets.removeAll { $0.id == target.id }
         history.removeValue(forKey: target.id)
+        setAlert(nil, for: target)
         persist()
     }
 
-    func record(_ values: [String: ResourceUsage], at date: Date) {
+    func setAlert(_ alert: ResourceWatchAlert?, for target: ResourceWatchTarget) {
+        guard alerts[target.id] != alert else { return }
+        alerts[target.id] = alert
+        alertStates[target.id] = nil
+        lastAlerts[target.id] = nil
+        if let data = try? JSONEncoder().encode(alerts) { defaults.set(data, forKey: Self.alertsKey) }
+        if alert?.isEnabled == true { AnomalyCaptureStore.requestNotifications() }
+    }
+
+    func resetAlertStates() {
+        alertStates.removeAll()
+    }
+
+    func record(_ values: [String: ResourceUsage], at date: Date, uptime: TimeInterval) {
         var updated = history
         for target in targets {
             guard let usage = values[target.id] else { continue }
@@ -100,8 +186,25 @@ final class ResourceWatchStore: ObservableObject {
             samples.append(Sample(date: date, usage: usage))
             if samples.count > 65 { samples.removeFirst(samples.count - 65) }
             updated[target.id] = samples
+            if let alert = alerts[target.id], alert.isEnabled {
+                let reasons = alertStates[target.id, default: AlertState()].evaluate(alert, usage: usage, at: uptime)
+                if !reasons.isEmpty {
+                    lastAlerts[target.id] = date
+                    notify(target, reasons: reasons)
+                }
+            }
         }
         history = updated
+    }
+
+    private func notify(_ target: ResourceWatchTarget, reasons: [String]) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        let content = UNMutableNotificationContent()
+        content.title = String(format: L("watch.alert_notification"), target.name)
+        content.body = reasons.joined(separator: " · ")
+        content.userInfo[Self.notificationTargetKey] = target.id
+        let request = UNNotificationRequest(identifier: "watch-alert:\(UUID())", content: content, trigger: nil)
+        Task { try? await UNUserNotificationCenter.current().add(request) }
     }
 
     private func persist() {

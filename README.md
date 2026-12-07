@@ -51,7 +51,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 
 ### Troubleshooting
 - **Anomaly Capture**: Open the toolbar history to review peak readings and rankings; click a system notification to jump to its capture. Enabled by default under Settings → Refresh.
-- **Watch List**: Use the toolbar star to track a custom group or bundle ID and see five minutes of CPU and memory trends.
+- **Watch List**: Use the toolbar star to track a custom group or bundle ID and see five minutes of CPU and memory trends. The bell on each item sets its own sustained CPU or memory alert.
 - **Snapshot Comparison**: Save A and B from the toolbar to compare added and exited apps or groups and changes in memory use.
 - **Process disk I/O**: The detail panel shows disk throughput attributed to the process by the kernel.
 - **Menu bar rankings**: Click an entry to locate its process in the main window.

@@ -12,6 +12,7 @@ struct ContentView: View {
     }
     @State private var diagnostics: Diagnostics?
     @State private var anomalyToOpen: UUID?
+    @State private var watchToOpen: String?
     @State private var showTerminateConfirm = false
     @State private var terminateForce = false
     /// 弹确认框时的进程身份：防止确认期间 PID 被复用后误杀新进程
@@ -68,6 +69,12 @@ struct ContentView: View {
             diagnostics = .anomalies
             monitor.requestedAnomaly = nil
         }
+        .onChange(of: monitor.requestedWatch, initial: true) { _, id in
+            guard let id else { return }
+            watchToOpen = id
+            diagnostics = .watches
+            monitor.requestedWatch = nil
+        }
         .sheet(item: $diagnostics) { item in
             switch item {
             case .anomalies:
@@ -75,7 +82,8 @@ struct ContentView: View {
             case .watches:
                 ResourceWatchView(
                     store: monitor.watches, groups: groupStore,
-                    selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:))
+                    selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:)),
+                    requestedID: $watchToOpen
                 )
             case .comparison:
                 ResourceComparisonView(store: monitor.comparison, capture: monitor.captureComparisonSnapshot)

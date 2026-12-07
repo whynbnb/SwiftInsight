@@ -32,13 +32,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let id = UUID(uuidString: response.notification.request.identifier) else { return }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        let request = response.notification.request
+        let captureID = UUID(uuidString: request.identifier)
+        let watchID = request.content.userInfo[ResourceWatchStore.notificationTargetKey] as? String
+        guard captureID != nil || watchID != nil else { return }
         await MainActor.run {
             let session = AppSession.shared
             session.bootstrapIfNeeded()
             session.menuBar.closePopover()
-            MainWindowCoordinator.showAnomaly(id)
+            if let captureID {
+                MainWindowCoordinator.showAnomaly(captureID)
+            } else if let watchID {
+                session.monitor.requestedWatch = watchID
+                MainWindowCoordinator.showMainWindow()
+            }
         }
     }
 

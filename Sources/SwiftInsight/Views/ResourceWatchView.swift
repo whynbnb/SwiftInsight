@@ -4,6 +4,7 @@ struct ResourceWatchView: View {
     @ObservedObject var store: ResourceWatchStore
     @ObservedObject var groups: ProcessGroupStore
     let selectedApp: ResourceWatchTarget?
+    @Binding var requestedID: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var bundleID = ""
@@ -39,12 +40,19 @@ struct ResourceWatchView: View {
             if store.targets.isEmpty {
                 ContentUnavailableView(L("watch.empty"), systemImage: "star")
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 16) {
-                        ForEach(store.targets) { target in
-                            targetRow(target)
-                            Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            ForEach(store.targets) { target in
+                                targetRow(target).id(target.id)
+                                Divider()
+                            }
                         }
+                    }
+                    .onChange(of: requestedID, initial: true) { _, id in
+                        guard let id else { return }
+                        proxy.scrollTo(id, anchor: .top)
+                        requestedID = nil
                     }
                 }
             }
@@ -74,6 +82,7 @@ struct ResourceWatchView: View {
                     Text(L("watch.group_removed")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                WatchAlertButton(target: target, store: store)
                 Button(role: .destructive) { store.remove(target) } label: {
                     Label(L("watch.remove"), systemImage: "trash").labelStyle(.iconOnly)
                 }
@@ -81,6 +90,10 @@ struct ResourceWatchView: View {
             }
             if target.kind == .application {
                 Text(target.key).font(.caption).foregroundStyle(.secondary)
+            }
+            if let date = store.lastAlerts[target.id] {
+                Text(String(format: L("watch.alert_last"), date.formatted(date: .omitted, time: .standard)))
+                    .font(.caption).foregroundStyle(.orange)
             }
             if let sample = samples.last {
                 Text(sample.usage.summary).font(.callout).monospacedDigit()
@@ -106,5 +119,82 @@ struct ResourceWatchView: View {
                 .padding(5)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
         }
+    }
+}
+
+private struct WatchAlertButton: View {
+    let target: ResourceWatchTarget
+    @ObservedObject var store: ResourceWatchStore
+    @State private var showingEditor = false
+
+    var body: some View {
+        let rule = store.alerts[target.id]
+        Button {
+            showingEditor = true
+        } label: {
+            Label(L("watch.alert"), systemImage: rule?.isEnabled == true ? "bell.fill" : "bell")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.borderless)
+        .help(L("watch.alert"))
+        .popover(isPresented: $showingEditor) {
+            WatchAlertEditor(rule: rule ?? ResourceWatchAlert()) { updated in
+                store.setAlert(updated.isEnabled ? updated : nil, for: target)
+                showingEditor = false
+            }
+        }
+    }
+}
+
+private struct WatchAlertEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var cpuEnabled: Bool
+    @State private var memoryEnabled: Bool
+    @State private var cpu: Double
+    @State private var memory: Double
+    @State private var seconds: Int
+    let save: (ResourceWatchAlert) -> Void
+
+    init(rule: ResourceWatchAlert, save: @escaping (ResourceWatchAlert) -> Void) {
+        _cpuEnabled = State(initialValue: rule.cpuPercent != nil)
+        _memoryEnabled = State(initialValue: rule.memoryGiB != nil)
+        _cpu = State(initialValue: rule.cpuPercent ?? 100)
+        _memory = State(initialValue: rule.memoryGiB ?? 4)
+        _seconds = State(initialValue: rule.seconds)
+        self.save = save
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("watch.alert")).font(.headline)
+            HStack {
+                Toggle(L("watch.alert_cpu"), isOn: $cpuEnabled)
+                TextField(L("watch.alert_cpu"), value: $cpu, format: .number)
+                    .labelsHidden().frame(width: 80).disabled(!cpuEnabled)
+            }
+            HStack {
+                Toggle(L("watch.alert_memory"), isOn: $memoryEnabled)
+                TextField(L("watch.alert_memory"), value: $memory, format: .number)
+                    .labelsHidden().frame(width: 80).disabled(!memoryEnabled)
+            }
+            Picker(L("watch.alert_duration"), selection: $seconds) {
+                ForEach([10, 15, 30, 60], id: \.self) { duration in
+                    Text(Duration.seconds(duration).formatted(.units(allowed: [.seconds], width: .abbreviated))).tag(duration)
+                }
+            }
+            Text(L("watch.alert_caption")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button(L("alert.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("watch.alert_save")) {
+                    save(ResourceWatchAlert(cpuPercent: cpuEnabled ? cpu : nil,
+                                            memoryGiB: memoryEnabled ? memory : nil, seconds: seconds))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled((cpuEnabled && (!cpu.isFinite || cpu <= 0)) || (memoryEnabled && (!memory.isFinite || memory <= 0)))
+            }
+        }
+        .padding()
+        .frame(width: 350)
     }
 }
