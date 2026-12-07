@@ -115,31 +115,31 @@ final class MenuBarController: NSObject, ObservableObject {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] count in
-                self?.monitor?.rebuildMenuBarTops()
-                self?.applyTopCount(count, reload: true)
+                guard let self else { return }
+                self.applyTopCount(count)
+                self.reloadPanelForPreferences()
             }
             .store(in: &preferenceCancellables)
         AppPreferences.shared.$menuBarDisplayMode
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                guard let self, let monitor = self.monitor else { return }
-                monitor.rebuildMenuBarTops()
-                if self.isVisible {
-                    self.panelContent?.reload(from: monitor)
-                }
+                self?.reloadPanelForPreferences()
             }
             .store(in: &preferenceCancellables)
     }
 
-    private func applyTopCount(_ count: Int, reload: Bool) {
+    private func reloadPanelForPreferences() {
+        guard isVisible, let monitor else { return }
+        monitor.rebuildMenuBarTops()
+        panelContent?.reload(from: monitor)
+    }
+
+    private func applyTopCount(_ count: Int) {
         let size = NSSize(width: panelWidth, height: MenuBarPanelView.preferredHeight(topCount: count))
         panelContent?.setTopCount(count)
         panel?.setContentSize(size)
         panelContent?.frame = NSRect(origin: .zero, size: size)
-        if reload, let monitor {
-            panelContent?.reload(from: monitor)
-        }
         // 若面板正显示，重新定位
         if panel?.isVisible == true, let button = statusItem?.button {
             let frame = panelFrame(relativeTo: button)
@@ -211,18 +211,12 @@ final class MenuBarController: NSObject, ObservableObject {
     /// 面板打开时再订阅；关闭即取消
     private func bindPanelData(_ monitor: ProcessMonitor) {
         dataCancellables.removeAll()
-        Publishers.CombineLatest4(
-            monitor.$systemMetrics,
-            monitor.$summary,
-            monitor.$menuBarCPUTops,
-            monitor.$menuBarMemoryTops
-        )
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _, _, _, _ in
-            guard let self, self.isVisible, let monitor = self.monitor else { return }
-            self.panelContent?.reload(from: monitor)
-        }
-        .store(in: &dataCancellables)
+        monitor.menuBarPanelUpdates
+            .sink { [weak self] in
+                guard let self, self.isVisible, let monitor = self.monitor else { return }
+                self.panelContent?.reload(from: monitor)
+            }
+            .store(in: &dataCancellables)
     }
 
     private var isVisible: Bool { panel?.isVisible == true }
@@ -247,16 +241,14 @@ final class MenuBarController: NSObject, ObservableObject {
 
         installFocusObservers()
         if let monitor {
-            // 先切面板轨并订阅，再展示；避免重复 reload
+            // 先切面板轨；面板独立采样由可见状态切换启动。
             monitor.setMenuBarPanelVisible(true)
             bindPanelData(monitor)
-            if !monitor.mainWindowVisible {
-                monitor.refreshPanel()
-            } else {
+            if monitor.mainWindowVisible {
                 // 主窗口轨为了省开销不再常驻构建菜单栏 Top，打开面板时即时补一次
                 monitor.rebuildMenuBarTops()
-                panelContent?.reload(from: monitor)
             }
+            panelContent?.reload(from: monitor)
         }
         panel.setContentSize(contentSize)
 

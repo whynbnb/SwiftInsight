@@ -13,8 +13,10 @@ final class ProcessMonitor: ObservableObject {
     @Published private(set) var systemMetrics = SystemMetrics()
     @Published private(set) var rankings = CategoryRankings()
     /// 菜单栏面板 Top（按独立 displayMode 构建，与主窗口 rankings 分离）
-    @Published private(set) var menuBarCPUTops: [ProcessRankingItem] = []
-    @Published private(set) var menuBarMemoryTops: [ProcessRankingItem] = []
+    private(set) var menuBarCPUTops: [ProcessRankingItem] = []
+    private(set) var menuBarMemoryTops: [ProcessRankingItem] = []
+    private let menuBarPanelUpdate = PassthroughSubject<Void, Never>()
+    var menuBarPanelUpdates: AnyPublisher<Void, Never> { menuBarPanelUpdate.eraseToAnyPublisher() }
     @Published private(set) var selectedDetail = ProcessDetailInfo()
     @Published private(set) var systemHistory: [SystemHistorySample] = []
     @Published private(set) var processHistory: [MetricSample] = []
@@ -832,6 +834,7 @@ final class ProcessMonitor: ObservableObject {
         systemMetrics = snapshot.systemMetrics
         lastProcessSample = snapshot.processes
         publishMenuBarTops(from: snapshot.processes)
+        menuBarPanelUpdate.send()
         // 进程差分缓存留在 previousCPU；不发布完整 processes / 主窗口 rankings
     }
 
@@ -852,6 +855,7 @@ final class ProcessMonitor: ObservableObject {
         // 面板未展开时无需维护菜单栏 Top；打开面板时会用最近快照即时重建
         if menuBarPanelVisible {
             publishMenuBarTops(from: snapshot.processes)
+            menuBarPanelUpdate.send()
         }
 
         historyStore.record(
