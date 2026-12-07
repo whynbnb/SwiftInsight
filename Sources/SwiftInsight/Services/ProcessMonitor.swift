@@ -20,6 +20,8 @@ final class ProcessMonitor: ObservableObject {
     /// 菜单栏面板 Top（按独立 displayMode 构建，与主窗口 rankings 分离）
     private(set) var menuBarCPUTops: [ProcessRankingItem] = []
     private(set) var menuBarMemoryTops: [ProcessRankingItem] = []
+    private(set) var menuBarResourceMap: ResourceMap?
+    private(set) var menuBarMapMetric: ResourceMapMetric = .cpu
     private let menuBarPanelUpdate = PassthroughSubject<Void, Never>()
     var menuBarPanelUpdates: AnyPublisher<Void, Never> { menuBarPanelUpdate.eraseToAnyPublisher() }
     private let menuBarIconUpdate = PassthroughSubject<Void, Never>()
@@ -472,7 +474,10 @@ final class ProcessMonitor: ObservableObject {
     func setMenuBarPanelVisible(_ visible: Bool) {
         guard menuBarPanelVisible != visible else { return }
         menuBarPanelVisible = visible
-        if !visible { panelData = nil }
+        if !visible {
+            panelData = nil
+            menuBarResourceMap = nil
+        }
         restartIconTimer()
         restartPanelTimer()
         restartWatchTimer()
@@ -506,6 +511,7 @@ final class ProcessMonitor: ObservableObject {
         }
         if !menuBarCPUTops.isEmpty { menuBarCPUTops = [] }
         if !menuBarMemoryTops.isEmpty { menuBarMemoryTops = [] }
+        menuBarResourceMap = nil
         panelData = nil
         lastProcessSample = []
         summary = ResourceSummary()
@@ -524,16 +530,32 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    /// 设置变更后重建菜单栏 Top（不重新采样）
-    func rebuildMenuBarTops() {
-        guard !lastProcessSample.isEmpty else { return }
-        let tops = Self.buildMenuBarTops(
-            from: lastProcessSample,
-            mode: AppPreferences.shared.menuBarDisplayMode,
-            limit: AppPreferences.shared.menuBarTopCount
-        )
-        menuBarCPUTops = tops.cpu
-        menuBarMemoryTops = tops.memory
+    func setMenuBarMapMetric(_ metric: ResourceMapMetric) {
+        guard menuBarMapMetric != metric else { return }
+        menuBarMapMetric = metric
+        rebuildMenuBarContent()
+        if menuBarPanelVisible { menuBarPanelUpdate.send() }
+    }
+
+    /// 设置变更后复用最近一次快照。
+    func rebuildMenuBarContent() {
+        guard menuBarPanelVisible else { return }
+        let mode = AppPreferences.shared.menuBarDisplayMode
+        if mode == .resourceMap {
+            menuBarCPUTops = []
+            menuBarMemoryTops = []
+            let sample = lastProcessSample
+            menuBarResourceMap = sample.isEmpty ? nil : ResourceMap(
+                metric: menuBarMapMetric, processes: sample,
+                groupKeys: ResourceMap.groupKeys(for: sample), includesHierarchy: false
+            )
+        } else {
+            menuBarResourceMap = nil
+            let tops = Self.buildMenuBarTops(from: lastProcessSample, mode: mode,
+                                            limit: AppPreferences.shared.menuBarTopCount)
+            menuBarCPUTops = tops.cpu
+            menuBarMemoryTops = tops.memory
+        }
     }
 
     private func restartTimers() {
@@ -1186,7 +1208,7 @@ final class ProcessMonitor: ObservableObject {
         usernameCache = snapshot.usernameCache.filter { liveUIDs.contains($0.key) }
         panelData = (snapshot.systemMetrics, snapshot.summary)
         lastProcessSample = snapshot.processes
-        publishMenuBarTops(from: snapshot.processes)
+        rebuildMenuBarContent()
         menuBarPanelUpdate.send()
         // 进程差分缓存留在 previousCPU；不发布完整 processes / 主窗口 rankings
     }
@@ -1219,7 +1241,7 @@ final class ProcessMonitor: ObservableObject {
         // 面板未展开时无需维护菜单栏 Top；打开面板时会用最近快照即时重建
         if menuBarPanelVisible {
             panelData = (snapshot.systemMetrics, snapshot.summary)
-            publishMenuBarTops(from: snapshot.processes)
+            rebuildMenuBarContent()
             menuBarPanelUpdate.send()
         }
 
@@ -1240,16 +1262,6 @@ final class ProcessMonitor: ObservableObject {
         pruneExpandedGroups()
         recomputeDisplayed()
         refreshInspectedDetail(force: false)
-    }
-
-    private func publishMenuBarTops(from processes: [MonitoredProcess]) {
-        let tops = Self.buildMenuBarTops(
-            from: processes,
-            mode: AppPreferences.shared.menuBarDisplayMode,
-            limit: AppPreferences.shared.menuBarTopCount
-        )
-        menuBarCPUTops = tops.cpu
-        menuBarMemoryTops = tops.memory
     }
 
     private func publishHistory() {

@@ -428,7 +428,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Picker(L("settings.menubar.top_mode"), selection: $prefs.menuBarDisplayMode) {
-                    ForEach(ListDisplayMode.tableModes) { mode in
+                    ForEach(ListDisplayMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
@@ -436,14 +436,16 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Picker(L("settings.menubar.top_count"), selection: $prefs.menuBarTopCount) {
-                    ForEach(Array(AppPreferences.menuBarTopCountRange), id: \.self) { n in
-                        Text("\(n)").tag(n)
+                if prefs.menuBarDisplayMode != .resourceMap {
+                    Picker(L("settings.menubar.top_count"), selection: $prefs.menuBarTopCount) {
+                        ForEach(Array(AppPreferences.menuBarTopCountRange), id: \.self) { n in
+                            Text("\(n)").tag(n)
+                        }
                     }
+                    Text(L("settings.menubar.top_count.caption"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text(L("settings.menubar.top_count.caption"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

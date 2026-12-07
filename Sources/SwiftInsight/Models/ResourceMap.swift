@@ -86,7 +86,8 @@ struct ResourceMap: Sendable {
         return parent
     }
 
-    init(metric: ResourceMapMetric, processes: [MonitoredProcess], groupKeys: [Int32: String]) {
+    init(metric: ResourceMapMetric, processes: [MonitoredProcess], groupKeys: [Int32: String],
+         includesHierarchy: Bool = true) {
         self.metric = metric
         processCount = processes.count
 
@@ -95,30 +96,40 @@ struct ResourceMap: Sendable {
         var measured = 0
         var ranked: [Entry] = []
         for (key, members) in groups {
-            let forest = Self.processEntries(in: members, metric: metric)
-            let value = forest.reduce(0) { $0 + $1.value }
-            let sampledCount = forest.reduce(0) { $0 + $1.sampledCount }
+            let forest = includesHierarchy ? Self.processEntries(in: members, metric: metric) : []
+            var value = forest.reduce(0) { $0 + $1.value }
+            var sampledCount = forest.reduce(0) { $0 + $1.sampledCount }
+            if !includesHierarchy {
+                for process in members {
+                    guard let reading = metric.value(in: process) else { continue }
+                    value += reading
+                    sampledCount += 1
+                }
+            }
             measured += sampledCount
             guard value > 0 else { continue }
             let primary = ProcessAggregator.pickPrimary(members)
             let name = key.hasPrefix("app:")
                 ? URL(fileURLWithPath: String(key.dropFirst(4))).deletingPathExtension().lastPathComponent
                 : primary.name
-            // The app header already represents the primary process's subtree. Show its contents
-            // alongside any detached helpers instead of adding a second, identical group header.
-            let children = forest.flatMap { entry -> [Entry] in
-                guard entry.value > 0 else { return [] }
-                if entry.process?.pid == primary.pid, !entry.children.isEmpty { return entry.children }
-                return [entry]
+            var children: [Entry] = []
+            if includesHierarchy, members.count > 1 {
+                // The app header already represents the primary process's subtree.
+                let pieces = forest.flatMap { node -> [Entry] in
+                    guard node.value > 0 else { return [] }
+                    if node.process?.pid == primary.pid, !node.children.isEmpty { return node.children }
+                    return [node]
+                }
+                children = Self.rankedTiles(pieces, in: key)
             }
             ranked.append(Entry(id: key, groupName: name, process: primary, value: value,
-                                sampledCount: sampledCount, count: members.count,
-                                children: members.count > 1 ? Self.rankedTiles(children, in: key) : []))
+                                sampledCount: sampledCount, count: members.count, children: children))
         }
         sampledProcessCount = measured
         entryCount = ranked.count
         total = ranked.reduce(0) { $0 + $1.value }
-        entries = Self.rankedTiles(ranked, in: "map")
+        entries = Self.rankedTiles(ranked, in: "map", limit: includesHierarchy ? 80 : 18,
+                                   keepsRemainderChildren: includesHierarchy)
     }
 
     private static func processEntries(in members: [MonitoredProcess], metric: ResourceMapMetric) -> [Entry] {
@@ -158,20 +169,20 @@ struct ResourceMap: Sendable {
         return forest + members.compactMap(build)
     }
 
-    private static func rankedTiles(_ entries: [Entry], in parentID: String) -> [Entry] {
+    private static func rankedTiles(_ entries: [Entry], in parentID: String, limit: Int = 80,
+                                    keepsRemainderChildren: Bool = true) -> [Entry] {
         let ranked = entries.sorted { $0.value == $1.value ? $0.id < $1.id : $0.value > $1.value }
 
         // Bound the number of interactive tiles while keeping the tail's share of the map.
-        let tileLimit = 80
-        guard ranked.count > tileLimit else { return ranked }
-        let tail = ranked.dropFirst(tileLimit - 1)
+        guard ranked.count > limit else { return ranked }
+        let tail = ranked.dropFirst(limit - 1)
         let remainderID = "remainder:" + parentID
         let remainder = Entry(id: remainderID, groupName: nil, process: nil,
                               value: tail.reduce(0) { $0 + $1.value },
                               sampledCount: tail.reduce(0) { $0 + $1.sampledCount },
                               count: tail.reduce(0) { $0 + $1.count },
-                              children: rankedTiles(Array(tail), in: remainderID))
-        return Array(ranked.prefix(tileLimit - 1)) + [remainder]
+                              children: keepsRemainderChildren ? rankedTiles(Array(tail), in: remainderID) : [])
+        return Array(ranked.prefix(limit - 1)) + [remainder]
     }
 
     static func rectangles(for entries: [Entry], in size: CGSize) -> [CGRect] {

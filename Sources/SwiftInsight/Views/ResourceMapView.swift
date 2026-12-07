@@ -132,7 +132,7 @@ struct ResourceMapView: View {
     }
 }
 
-private struct ResourceMapTiles: View {
+struct ResourceMapTiles: View {
     let entries: [ResourceMap.Entry]
     let metric: ResourceMapMetric
     let size: CGSize
@@ -159,6 +159,49 @@ private struct ResourceMapTiles: View {
             }
         }
         .frame(width: size.width, height: size.height)
+    }
+}
+
+struct MenuBarResourceMapView: View {
+    let map: ResourceMap?
+    let metric: ResourceMapMetric
+    let onMetricChange: @MainActor @Sendable (ResourceMapMetric) -> Void
+    let onSelect: (MonitoredProcess) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(L("mode.resourceMap"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Picker(L("map.metric"), selection: Binding(get: { metric }, set: onMetricChange)) {
+                    ForEach(ResourceMapMetric.allCases) { metric in
+                        Text(metric.title).tag(metric)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+            }
+
+            GeometryReader { geometry in
+                if let map, !map.entries.isEmpty {
+                    ResourceMapTiles(entries: map.entries, metric: metric, size: geometry.size,
+                                     showsHierarchy: false, selectedPID: nil, onSelect: onSelect,
+                                     insideGroup: false, onFocus: { _ in })
+                } else {
+                    Text(L(map == nil ? "map.waiting" : "mb.none"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

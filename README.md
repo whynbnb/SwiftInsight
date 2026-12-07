@@ -55,6 +55,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - **Snapshot Comparison**: Save A and B from the toolbar to compare added and exited apps or groups and changes in memory use.
 - **Process disk I/O**: The detail panel shows disk throughput attributed to the process by the kernel.
 - **Menu bar rankings**: Click an entry to locate its process in the main window.
+  In **Settings → Menu Bar → Top usage display**, choose **Resource Map** for a compact CPU / memory map. Click a tile to locate its process.
 
 ### Custom groups
 - Create your own groups in the sidebar (＋), then click one to filter the whole process list

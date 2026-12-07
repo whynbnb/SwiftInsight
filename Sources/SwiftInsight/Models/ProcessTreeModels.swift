@@ -29,8 +29,6 @@ enum ListDisplayMode: String, CaseIterable, Identifiable {
     case parentTree
     case resourceMap
 
-    static let tableModes = allCases.filter { $0 != .resourceMap }
-
     var id: String { rawValue }
 
     var displayName: String {

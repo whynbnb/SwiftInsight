@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Darwin
+import SwiftUI
 
 /// 菜单栏
 /// - 数据：AppKit 面板 + 强引用 ProcessMonitor（与 @StateObject 同一实例）
@@ -41,7 +42,9 @@ final class MenuBarController: NSObject, ObservableObject {
 
     private var contentSize: NSSize {
         let count = AppPreferences.shared.menuBarTopCount
-        return NSSize(width: panelWidth, height: MenuBarPanelView.preferredHeight(topCount: count))
+        return NSSize(width: panelWidth, height: MenuBarPanelView.preferredHeight(
+            topCount: count, showsMap: AppPreferences.shared.menuBarDisplayMode == .resourceMap
+        ))
     }
 
     override init() {
@@ -122,7 +125,7 @@ final class MenuBarController: NSObject, ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] count in
                 guard let self else { return }
-                self.applyTopCount(count)
+                self.panelContent?.setTopCount(count)
                 self.reloadPanelForPreferences()
             }
             .store(in: &preferenceCancellables)
@@ -137,19 +140,12 @@ final class MenuBarController: NSObject, ObservableObject {
 
     private func reloadPanelForPreferences() {
         guard isVisible, let monitor else { return }
-        monitor.rebuildMenuBarTops()
+        monitor.rebuildMenuBarContent()
         panelContent?.reload(from: monitor)
-    }
-
-    private func applyTopCount(_ count: Int) {
-        let size = NSSize(width: panelWidth, height: MenuBarPanelView.preferredHeight(topCount: count))
-        panelContent?.setTopCount(count)
-        panel?.setContentSize(size)
-        panelContent?.frame = NSRect(origin: .zero, size: size)
-        // 若面板正显示，重新定位
-        if panel?.isVisible == true, let button = statusItem?.button {
-            let frame = panelFrame(relativeTo: button)
-            panel?.setFrame(frame, display: true)
+        if let panel, panel.frame.size != contentSize {
+            let size = contentSize
+            let y = max(panel.frame.maxY - size.height, (panel.screen?.visibleFrame.minY ?? 0) + 6)
+            panel.setFrame(NSRect(origin: NSPoint(x: panel.frame.minX, y: y), size: size), display: true)
         }
     }
 
@@ -238,13 +234,11 @@ final class MenuBarController: NSObject, ObservableObject {
 
         installFocusObservers()
         if let monitor {
+            panelContent?.setTopCount(AppPreferences.shared.menuBarTopCount)
             // 先切面板轨；面板独立采样由可见状态切换启动。
             monitor.setMenuBarPanelVisible(true)
             bindPanelData(monitor)
-            if monitor.mainWindowVisible {
-                // 主窗口轨为了省开销不再常驻构建菜单栏 Top，打开面板时即时补一次
-                monitor.rebuildMenuBarTops()
-            }
+            monitor.rebuildMenuBarContent()
             panelContent?.reload(from: monitor)
         }
         panel.setContentSize(contentSize)
@@ -269,6 +263,7 @@ final class MenuBarController: NSObject, ObservableObject {
         stopEventMonitors()
         removeFocusObservers()
         panel?.orderOut(nil)
+        panelContent?.clearResourceMap()
         monitor?.setMenuBarPanelVisible(false)
         panelCancellable = nil
         schedulePanelTeardown()
@@ -527,7 +522,7 @@ final class MenuBarController: NSObject, ObservableObject {
     func refreshLocalizedUI() {
         panelContent?.applyLocalization()
         if let monitor {
-            panelContent?.reload(from: monitor)
+            if isVisible { panelContent?.reload(from: monitor) }
             refreshIcon()
         }
     }
@@ -578,6 +573,7 @@ final class MenuBarPanelView: NSView {
     private var cpuTopRows: [TopRowView] = []
     private var memTopRows: [TopRowView] = []
     private var topCount: Int
+    private var mapHost: NSHostingView<MenuBarResourceMapView>?
 
     private let openButton = PanelActionButton(
         title: L("mb.full_window"),
@@ -621,7 +617,8 @@ final class MenuBarPanelView: NSView {
     ]
 
     /// 以原先 3 条高占用、高度 545 为基准，每增减 1 条 ±19
-    static func preferredHeight(topCount: Int) -> CGFloat {
+    static func preferredHeight(topCount: Int, showsMap: Bool) -> CGFloat {
+        if showsMap { return 665 }
         let n = AppPreferences.clampedTopCount(topCount)
         // 底部工具条略增高
         return 560 + CGFloat(n - 3) * 19
@@ -744,7 +741,14 @@ final class MenuBarPanelView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 360, height: Self.preferredHeight(topCount: topCount))
+        NSSize(width: 360, height: Self.preferredHeight(
+            topCount: topCount, showsMap: AppPreferences.shared.menuBarDisplayMode == .resourceMap
+        ))
+    }
+
+    func clearResourceMap() {
+        mapHost?.removeFromSuperview()
+        mapHost = nil
     }
 
     func reload(from monitor: ProcessMonitor) {
@@ -841,10 +845,33 @@ final class MenuBarPanelView: NSView {
         memAppLegend.attributedStringValue = legendBytes(L("cat.short.apple"), s.appleAppMemory, .systemTeal)
         memThirdLegend.attributedStringValue = legendBytes(L("cat.short.third"), s.thirdPartyMemory, .systemOrange)
 
-        fillTop(rows: cpuTopRows, items: Array(monitor.menuBarCPUTops.prefix(topCount)))
-        fillTop(rows: memTopRows, items: Array(monitor.menuBarMemoryTops.prefix(topCount)))
-        let modeName = AppPreferences.shared.menuBarDisplayMode.displayName
-        topsTitle.stringValue = "\(L("mb.tops")) · \(modeName)"
+        let mode = AppPreferences.shared.menuBarDisplayMode
+        let showsMap = mode == .resourceMap
+        topsTitle.isHidden = showsMap
+        cpuTopHeader.isHidden = showsMap
+        memTopHeader.isHidden = showsMap
+        if showsMap {
+            cpuTopRows.forEach { $0.isHidden = true }
+            memTopRows.forEach { $0.isHidden = true }
+            let view = MenuBarResourceMapView(
+                map: monitor.menuBarResourceMap, metric: monitor.menuBarMapMetric,
+                onMetricChange: { [weak monitor] in monitor?.setMenuBarMapMetric($0) },
+                onSelect: { [weak self] in self?.onLocateProcess?($0) }
+            )
+            if let mapHost {
+                mapHost.rootView = view
+            } else {
+                let host = NSHostingView(rootView: view)
+                host.sizingOptions = []
+                mapHost = host
+                addSubview(host)
+            }
+        } else {
+            clearResourceMap()
+            fillTop(rows: cpuTopRows, items: Array(monitor.menuBarCPUTops.prefix(topCount)))
+            fillTop(rows: memTopRows, items: Array(monitor.menuBarMemoryTops.prefix(topCount)))
+            topsTitle.stringValue = "\(L("mb.tops")) · \(mode.displayName)"
+        }
         needsLayout = true
     }
 
@@ -947,31 +974,11 @@ final class MenuBarPanelView: NSView {
         memThirdLegend.frame = NSRect(x: inset + legendColW * 2, y: y - 12, width: legendColW, height: 13)
 
         y -= 22
-        topsTitle.frame = NSRect(x: inset, y: y - 13, width: 80, height: 14)
-        y -= 16
-
-        let colGap: CGFloat = 12
-        let colW = (b.width - inset * 2 - colGap) / 2
-        let leftX = inset
-        let rightX = inset + colW + colGap
-        cpuTopHeader.frame = NSRect(x: leftX, y: y - 12, width: colW, height: 13)
-        memTopHeader.frame = NSRect(x: rightX, y: y - 12, width: colW, height: 13)
-        y -= 16
-
-        // 高占用与按钮之间留足空隙
-        let topsBottom = btnArea + 4
-        let rowH: CGFloat = 17
-        let rowCount = max(cpuTopRows.count, memTopRows.count)
-        for i in 0..<rowCount {
-            let rowY = y - rowH
-            if rowY < topsBottom { break }
-            if i < cpuTopRows.count, !cpuTopRows[i].isHidden {
-                cpuTopRows[i].frame = NSRect(x: leftX, y: rowY, width: colW, height: 16)
-            }
-            if i < memTopRows.count, !memTopRows[i].isHidden {
-                memTopRows[i].frame = NSRect(x: rightX, y: rowY, width: colW, height: 16)
-            }
-            y -= 19
+        if let mapHost {
+            let bottom = btnArea + 4
+            mapHost.frame = NSRect(x: inset, y: bottom, width: b.width - inset * 2, height: max(0, y - bottom))
+        } else {
+            layoutTopRows(width: b.width, inset: inset, y: y, bottom: btnArea + 4)
         }
 
         let btnY: CGFloat = 10
@@ -988,6 +995,21 @@ final class MenuBarPanelView: NSView {
         let openW = actionsWidth - quitW - actionGap
         openButton.frame = NSRect(x: actionsLeft, y: btnY, width: openW, height: btnH)
         quitButton.frame = NSRect(x: b.width - inset - quitW, y: btnY, width: quitW, height: btnH)
+    }
+
+    private func layoutTopRows(width: CGFloat, inset: CGFloat, y: CGFloat, bottom: CGFloat) {
+        let colGap: CGFloat = 12
+        let colW = (width - inset * 2 - colGap) / 2
+        let rightX = inset + colW + colGap
+        topsTitle.frame = NSRect(x: inset, y: y - 13, width: width - inset * 2, height: 14)
+        cpuTopHeader.frame = NSRect(x: inset, y: y - 28, width: colW, height: 13)
+        memTopHeader.frame = NSRect(x: rightX, y: y - 28, width: colW, height: 13)
+        for (i, (cpuRow, memRow)) in zip(cpuTopRows, memTopRows).enumerated() {
+            let rowY = y - 49 - CGFloat(i) * 19
+            guard rowY >= bottom else { break }
+            cpuRow.frame = NSRect(x: inset, y: rowY, width: colW, height: 16)
+            memRow.frame = NSRect(x: rightX, y: rowY, width: colW, height: 16)
+        }
     }
 
     @objc private func openMain() { onOpenMain?() }
