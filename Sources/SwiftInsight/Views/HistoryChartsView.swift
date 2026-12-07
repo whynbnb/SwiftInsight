@@ -24,6 +24,7 @@ struct SparklineCanvas: View {
     /// nil = 按数据最大值自动留白
     var yUpperBound: Double? = nil
     var lineWidth: CGFloat = 1.3
+    var dateDomain: ClosedRange<Date>? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -37,8 +38,8 @@ struct SparklineCanvas: View {
         let all = series.flatMap(\.points)
         guard !all.isEmpty, size.width > 1, size.height > 1 else { return }
 
-        let minDate = all.map(\.date).min() ?? Date()
-        let maxDate = all.map(\.date).max() ?? minDate
+        let minDate = dateDomain?.lowerBound ?? all.map(\.date).min() ?? Date()
+        let maxDate = dateDomain?.upperBound ?? all.map(\.date).max() ?? minDate
         let maxValue = all.map(\.value).max() ?? 1
         let upper = yUpperBound ?? max(1, maxValue * 1.12)
         let domain = max(0.0001, upper)

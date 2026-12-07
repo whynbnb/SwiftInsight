@@ -65,9 +65,10 @@ struct AnomalyHistoryView: View {
 
     @ViewBuilder
     private func captureDetail(_ capture: AnomalyCapture) -> some View {
-        if let summary = capture.summary {
-            let frame = capture.frames.first(where: { $0.id == frameID }) ?? summary.peak
-            VStack(alignment: .leading) {
+        let summary = capture.summary
+        let frame = capture.frames.first(where: { $0.id == frameID }) ?? summary?.peak
+        VStack(alignment: .leading) {
+            if let frame {
                 Picker(L("anomaly.frames"), selection: $frameID) {
                     Text(L("anomaly.peak_sample")).tag(nil as UUID?)
                     ForEach(capture.frames) { sample in
@@ -77,19 +78,52 @@ struct AnomalyHistoryView: View {
                 Text("CPU \(frame.cpu, specifier: "%.0f")% · \(pressureLabel(frame.pressure))")
                     .font(.callout).foregroundStyle(.secondary)
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        summaryView(summary)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let summary { summaryView(summary) }
+                    if let samples = capture.leadUp, !samples.isEmpty {
+                        leadUpView(samples, trigger: capture.startedAt)
+                    }
+                    if let frame {
                         entries(frame.appsByCPU, title: "anomaly.apps.cpu")
                         entries(frame.appsByMemory, title: "anomaly.apps.memory")
                         entries(frame.groups, title: "anomaly.groups")
+                    } else {
+                        ContentUnavailableView(L("anomaly.waiting"), systemImage: "clock")
                     }
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        } else {
-            ContentUnavailableView(L("anomaly.waiting"), systemImage: "clock")
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func leadUpView(_ samples: [AnomalyCapture.SystemSample], trigger: Date) -> some View {
+        let domain = trigger.addingTimeInterval(-120)...trigger
+        return GroupBox(L("anomaly.lead_up")) {
+            VStack(alignment: .leading, spacing: 5) {
+                let cpu = samples.map { SparkPoint(date: $0.timestamp, value: $0.cpu) }
+                let pressure = samples.map { SparkPoint(date: $0.timestamp, value: $0.memoryPressure) }
+                HStack {
+                    Label("CPU", systemImage: "circle.fill").foregroundStyle(.blue)
+                    Label(L("anomaly.trigger.memory"), systemImage: "circle.fill").foregroundStyle(.orange)
+                    Spacer()
+                    Text("0–100%").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                SparklineCanvas(series: [
+                    SparkSeries(color: .blue, fillOpacity: 0, points: cpu),
+                    SparkSeries(color: .orange, fillOpacity: 0, points: pressure),
+                ], yUpperBound: 100, dateDomain: domain)
+                .frame(height: 62)
+                HStack {
+                    Text(L("anomaly.lead_up_start"))
+                    Spacer()
+                    Text(L("anomaly.lead_up_trigger"))
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

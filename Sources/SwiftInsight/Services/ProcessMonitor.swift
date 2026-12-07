@@ -145,6 +145,7 @@ final class ProcessMonitor: ObservableObject {
     private var watchTargetsCancellable: AnyCancellable?
     private var lastWatchSample: TimeInterval?
     private var anomalyDetector = AnomalyDetector()
+    private var anomalyLeadUp = AnomalyLeadUp()
     private var activeAnomaly: AnomalyCapture?
     private var anomalyTimer: Timer?
     private var lastAnomalySample: TimeInterval?
@@ -382,6 +383,7 @@ final class ProcessMonitor: ObservableObject {
         watches.resetAlertStates()
         finishAnomaly()
         anomalyDetector = AnomalyDetector()
+        anomalyLeadUp = AnomalyLeadUp()
         samplingGeneration &+= 1
         mainTimer?.invalidate()
         mainTimer = nil
@@ -834,17 +836,20 @@ final class ProcessMonitor: ObservableObject {
                 } else {
                     self?.finishAnomaly()
                     self?.anomalyDetector = AnomalyDetector()
+                    self?.anomalyLeadUp = AnomalyLeadUp()
                 }
             }
     }
 
     private func observeAnomaly(_ snapshot: ProcessSampler.Snapshot) -> Bool {
         guard AppPreferences.shared.anomalyCaptureEnabled else { return false }
+        anomalyLeadUp.record(timestamp: snapshot.timestamp, uptime: snapshot.uptime, metrics: snapshot.systemMetrics)
         if let end = anomalyDetector.captureUntil, snapshot.uptime >= end { finishAnomaly() }
         let triggers = anomalyDetector.observe(snapshot.systemMetrics, at: snapshot.uptime)
         guard !triggers.isEmpty else { return false }
 
-        let capture = AnomalyCapture(startedAt: snapshot.timestamp, triggers: triggers)
+        let capture = AnomalyCapture(startedAt: snapshot.timestamp, triggers: triggers,
+                                     leadUp: anomalyLeadUp.samples(before: snapshot.timestamp))
         activeAnomaly = capture
         anomalies.save(capture)
         AnomalyCaptureStore.notify(capture)

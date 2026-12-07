@@ -33,10 +33,17 @@ struct AnomalyCapture: Codable, Identifiable, Sendable {
         }
     }
 
+    struct SystemSample: Codable, Sendable {
+        let timestamp: Date
+        let cpu: Double
+        let memoryPressure: Double
+    }
+
     var id = UUID()
     let startedAt: Date
     let triggers: [Trigger]
     var frames: [Frame] = []
+    var leadUp: [SystemSample]?
 
     struct Summary {
         let peak: Frame
@@ -77,6 +84,30 @@ struct AnomalyCapture: Codable, Identifiable, Sendable {
         return Summary(peak: triggers.contains(.cpu) ? cpuPeak : pressurePeak,
                        maximumCPU: cpuPeak.cpu, maximumPressure: pressurePeak.pressure,
                        topCPU: topCPU, topGrowth: topGrowth)
+    }
+}
+
+struct AnomalyLeadUp {
+    private var samples: [AnomalyCapture.SystemSample] = []
+    private var lastUptime: TimeInterval?
+
+    mutating func record(timestamp: Date, uptime: TimeInterval, metrics: SystemMetrics) {
+        if let lastUptime {
+            let elapsed = uptime - lastUptime
+            let wallElapsed = samples.last.map { timestamp.timeIntervalSince($0.timestamp) } ?? elapsed
+            if elapsed > 15 || elapsed < 0 || abs(wallElapsed - elapsed) > 15 {
+                samples.removeAll(keepingCapacity: true)
+            } else if elapsed < 0.95 {
+                return
+            }
+        }
+        lastUptime = uptime
+        samples.removeAll { timestamp.timeIntervalSince($0.timestamp) > 120 }
+        samples.append(.init(timestamp: timestamp, cpu: metrics.cpuUsed, memoryPressure: metrics.memoryPressure))
+    }
+
+    func samples(before trigger: Date) -> [AnomalyCapture.SystemSample] {
+        samples.filter { $0.timestamp < trigger && trigger.timeIntervalSince($0.timestamp) <= 120 }
     }
 }
 
