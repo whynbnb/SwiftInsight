@@ -147,8 +147,8 @@ private struct ResourceMapTiles: View {
         let rectangles = ResourceMap.rectangles(for: entries, in: size)
         ZStack(alignment: .topLeading) {
             ForEach(Array(zip(entries, rectangles)), id: \.0.id) { entry, rect in
-                // Keep small tiles visible without using a gap wider than the tile.
-                let gap = min(1.5, rect.width / 6, rect.height / 6)
+                // Preserve the outer cards; use only a narrow seam between nested siblings.
+                let gap = min(insideGroup ? 0.5 : 1.5, rect.width / 6, rect.height / 6)
                 let tile = rect.insetBy(dx: gap, dy: gap)
                 let showsChildren = showsHierarchy && !entry.children.isEmpty
                 ResourceMapTile(entry: entry, metric: metric, size: tile.size,
@@ -173,6 +173,7 @@ private struct ResourceMapTile: View {
     let onFocus: ([String]) -> Void
     let selectedPID: Int32?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @State private var isHovered = false
 
     private var selected: Bool { entry.process.map { $0.pid == selectedPID } ?? false }
@@ -203,42 +204,52 @@ private struct ResourceMapTile: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: min(7, size.width / 4, size.height / 4))
+        let shape = RoundedRectangle(cornerRadius: min(insideGroup ? 2 : 7, size.width / 4, size.height / 4))
         let opacity = colorScheme == .dark ? 0.34 : 0.23
         let tint = tileColor
         let value = metric.formatted(entry.value)
         Group {
             if showsChildren, depth < 4, size.width >= 118, size.height >= 82 {
+                let headerHeight: CGFloat = insideGroup ? 20 : 23
+                let inset: CGFloat = insideGroup ? 2 : 3
                 VStack(spacing: 0) {
                     Button { onFocus([entry.id]) } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             title(font: .caption.weight(.semibold))
+                            Spacer(minLength: 0)
                             Text(value)
-                                .font(.caption.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                            Spacer(minLength: 0)
+                                .fixedSize(horizontal: true, vertical: false)
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.caption2)
+                                .font(.system(size: 9, weight: .medium))
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 6)
-                        .frame(height: 23)
+                        .padding(.horizontal, insideGroup ? 5 : 7)
+                        .frame(height: headerHeight)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { isHovered = $0 }
+                    .background(.primary.opacity(isHovered ? 0.08 : 0))
                     .help(tooltip(value: value))
                     .accessibilityLabel(entry.name)
                     .accessibilityValue(accessibilityValue(value))
                     .accessibilityHint(L("map.zoom"))
 
                     ResourceMapTiles(entries: entry.children, metric: metric,
-                                     size: CGSize(width: size.width - 6, height: size.height - 26),
+                                     size: CGSize(width: size.width - 2 * inset,
+                                                  height: size.height - headerHeight - inset),
                                      showsHierarchy: true, selectedPID: selectedPID, onSelect: onSelect,
                                      insideGroup: true, onFocus: { onFocus([entry.id] + $0) }, depth: depth + 1)
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 4))
+                        .background {
+                            let well = RoundedRectangle(cornerRadius: 3)
+                            well.fill(Color(nsColor: .controlBackgroundColor))
+                            well.fill(tint.opacity(0.16))
+                        }
                 }
-                .padding(.bottom, 3)
+                .padding(.bottom, inset)
                 .frame(width: size.width, height: size.height)
                 .background(tint.opacity(opacity), in: shape)
             } else if showsChildren || entry.process != nil {
@@ -267,7 +278,7 @@ private struct ResourceMapTile: View {
         }
         .overlay {
             let border = tint.opacity(isHovered ? 0.70 : (showsChildren ? 0.50 : 0.36))
-            let width = min(selected ? 2 : 1, size.width / 3, size.height / 3)
+            let width = min(selected ? 2 : (insideGroup ? 1 / displayScale : 1), size.width / 3, size.height / 3)
             shape.strokeBorder(selected ? Color.accentColor : border, lineWidth: width)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -290,6 +301,12 @@ private struct ResourceMapTile: View {
                     Text(tileReading(value))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if insideGroup, size.width >= 72, size.width < 135, size.height >= 54, let process = entry.process {
+                    Text(verbatim: "PID \(process.pid)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
                         .lineLimit(1)
                 }
             }
