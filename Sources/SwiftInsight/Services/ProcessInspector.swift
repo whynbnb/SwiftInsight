@@ -3,6 +3,38 @@ import Darwin
 
 /// 选中进程的增强信息：打开文件 / 套接字等
 enum ProcessInspector {
+    struct DiskCounters: Sendable {
+        let start: UInt64
+        let uptime: TimeInterval
+        let read: UInt64
+        let written: UInt64
+
+        func rate(since previous: DiskCounters?) -> ProcessDiskIO {
+            guard let previous, start == previous.start, uptime > previous.uptime,
+                  read >= previous.read, written >= previous.written else { return .sampling }
+            let elapsed = uptime - previous.uptime
+            return .rate(read: Double(read - previous.read) / elapsed, written: Double(written - previous.written) / elapsed)
+        }
+    }
+
+    static func diskCounters(for process: MonitoredProcess) -> DiskCounters? {
+        guard let expectedStart = process.startTime else { return nil }
+        var usage = rusage_info_v2()
+        let result = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(process.pid, RUSAGE_INFO_V2, $0)
+            }
+        }
+        guard result == 0 else { return nil }
+        let uptime = ProcessInfo.processInfo.systemUptime
+        var identity = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+        guard proc_pidinfo(process.pid, PROC_PIDTBSDINFO, 0, &identity, size) == size else { return nil }
+        let start = Date(timeIntervalSince1970: Double(identity.pbi_start_tvsec) + Double(identity.pbi_start_tvusec) / 1_000_000)
+        guard start == expectedStart else { return nil }
+        return DiskCounters(start: usage.ri_proc_start_abstime, uptime: uptime,
+                            read: usage.ri_diskio_bytesread, written: usage.ri_diskio_byteswritten)
+    }
 
     static func inspect(pid: Int32, processes: [MonitoredProcess]) -> ProcessDetailInfo {
         var info = ProcessDetailInfo()

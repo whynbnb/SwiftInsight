@@ -97,6 +97,11 @@ final class ProcessMonitor: ObservableObject {
     /// 当前选中 PID（用于详情增强与历史曲线）
     @Published var inspectedPID: Int32? = nil {
         didSet {
+            if inspectedPID != oldValue {
+                diskBaseline = nil
+                selectedDetail = ProcessDetailInfo()
+                detailScanGeneration &+= 1
+            }
             lastDetailScanUptime = 0
             refreshInspectedDetail(force: true)
             publishHistory()
@@ -115,6 +120,7 @@ final class ProcessMonitor: ObservableObject {
     private var isSampling = false
     private var samplingGeneration = 0
     private var lastDetailScanUptime: TimeInterval = 0
+    private var diskBaseline: ProcessInspector.DiskCounters?
     /// 打开文件扫描是重活：同一时间只允许一个扫描，且丢弃过期结果
     private var detailScanInFlight = false
     private var detailScanGeneration = 0
@@ -1224,15 +1230,24 @@ final class ProcessMonitor: ObservableObject {
         let generation = detailScanGeneration
         // 打开文件扫描较重；用独立队列，避免堵住进程采样
         let all = processes
+        let target = all.first { $0.pid == pid }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let detail = autoreleasepool {
                 ProcessInspector.inspect(pid: pid, processes: all)
             }
+            let diskCounters = target.flatMap(ProcessInspector.diskCounters(for:))
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.detailScanInFlight = false
                 let isCurrent = self.inspectedPID == pid && self.detailScanGeneration == generation
                 if isCurrent {
+                    var detail = detail
+                    if self.processes.first(where: { $0.pid == pid })?.startTime == target?.startTime {
+                        detail.diskIO = diskCounters?.rate(since: self.diskBaseline) ?? .unavailable
+                        self.diskBaseline = diskCounters
+                    } else {
+                        self.diskBaseline = nil
+                    }
                     self.selectedDetail = detail
                 }
                 // 扫描期间用户又触发了强制刷新：补一次最新结果

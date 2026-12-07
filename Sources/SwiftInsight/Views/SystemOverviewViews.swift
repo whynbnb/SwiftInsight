@@ -609,6 +609,9 @@ struct ProcessDetailPanel: View {
                     vertical: layout == .vertical
                 )
 
+                labelValue(L("detail.disk_io"), diskIOText(detail.diskIO))
+                    .help(L("detail.disk_io.help"))
+
                 if layout == .vertical {
                     VStack(alignment: .leading, spacing: 6) {
                         parentInfo(detail)
@@ -668,6 +671,17 @@ struct ProcessDetailPanel: View {
             labelValue(L("detail.parent"), "\(parent) (\(process.ppid))")
         } else {
             labelValue(L("detail.parent"), "PID \(process.ppid)")
+        }
+    }
+
+    private func diskIOText(_ diskIO: ProcessDiskIO) -> String {
+        switch diskIO {
+        case .unavailable:
+            return L("detail.disk_io.unavailable")
+        case .sampling:
+            return L("detail.disk_io.sampling")
+        case let .rate(read, written):
+            return String(format: L("detail.disk_io.rates"), SystemMetrics.rateString(read), SystemMetrics.rateString(written))
         }
     }
 

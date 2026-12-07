@@ -71,10 +71,10 @@ struct SystemMetrics: Equatable {
         ByteCountFormatter.string(fromByteCount: Int64(swapUsed), countStyle: .memory)
     }
     var networkFormatted: String {
-        "↓\(rateString(networkInBytesPerSec))  ↑\(rateString(networkOutBytesPerSec))"
+        "↓\(Self.rateString(networkInBytesPerSec))  ↑\(Self.rateString(networkOutBytesPerSec))"
     }
     var diskFormatted: String {
-        "R \(rateString(diskReadBytesPerSec))  W \(rateString(diskWriteBytesPerSec))"
+        "R \(Self.rateString(diskReadBytesPerSec))  W \(Self.rateString(diskWriteBytesPerSec))"
     }
     var loadFormatted: String {
         String(format: "%.2f  %.2f  %.2f", loadAverage1, loadAverage5, loadAverage15)
@@ -118,7 +118,7 @@ struct SystemMetrics: Equatable {
         }
     }
 
-    private func rateString(_ bytesPerSec: Double) -> String {
+    static func rateString(_ bytesPerSec: Double) -> String {
         let n = max(0, bytesPerSec)
         if n < 1024 { return String(format: "%.0f B/s", n) }
         if n < 1024 * 1024 { return String(format: "%.1f KB/s", n / 1024) }
@@ -197,4 +197,11 @@ struct ProcessDetailInfo: Equatable {
     var openFileCount: Int = 0
     var parentName: String?
     var sampleNote: String = ""
+    var diskIO = ProcessDiskIO.unavailable
+}
+
+enum ProcessDiskIO: Equatable {
+    case unavailable
+    case sampling
+    case rate(read: Double, written: Double)
 }
