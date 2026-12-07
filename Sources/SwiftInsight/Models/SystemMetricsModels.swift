@@ -38,8 +38,10 @@ struct SystemMetrics: Equatable {
 
     var networkInBytesPerSec: Double = 0
     var networkOutBytesPerSec: Double = 0
-    var diskReadBytesPerSec: Double = 0
-    var diskWriteBytesPerSec: Double = 0
+    var diskReadBytesPerSec: Double?
+    var diskWriteBytesPerSec: Double?
+    var pageInBytesPerSec: Double = 0
+    var pageOutBytesPerSec: Double = 0
 
     var loadAverage1: Double = 0
     var loadAverage5: Double = 0
@@ -73,8 +75,8 @@ struct SystemMetrics: Equatable {
     var networkFormatted: String {
         "↓\(Self.rateString(networkInBytesPerSec))  ↑\(Self.rateString(networkOutBytesPerSec))"
     }
-    var diskFormatted: String {
-        "R \(Self.rateString(diskReadBytesPerSec))  W \(Self.rateString(diskWriteBytesPerSec))"
+    var pageIOFormatted: String {
+        "↓\(Self.rateString(pageInBytesPerSec)) ↑\(Self.rateString(pageOutBytesPerSec))"
     }
     var loadFormatted: String {
         String(format: "%.2f  %.2f  %.2f", loadAverage1, loadAverage5, loadAverage15)

@@ -9,11 +9,12 @@ struct SystemOverviewBar: View {
         let m = monitor.systemMetrics
         GeometryReader { geo in
             let gap: CGFloat = 10
-            let total = max(0, geo.size.width - gap * 5)
-            let wMem = total * 0.30
+            let total = max(0, geo.size.width - gap * 6)
+            let wMem = total * 0.24
             let wCPU = total * 0.18
-            let wNet = total * 0.15
-            let wRest = total * 0.123
+            let wNet = total * 0.13
+            let wDisk = total * 0.18
+            let wRest = total * 0.09
 
             HStack(alignment: .top, spacing: gap) {
                 cpuBlock(m)
@@ -35,7 +36,17 @@ struct SystemOverviewBar: View {
                 metricBlock(title: L("metric.network"), value: L("metric.throughput"), detail: m.networkFormatted, level: 0)
                     .frame(width: wNet, alignment: .leading)
 
-                metricBlock(title: L("metric.disk"), value: L("metric.page_io"), detail: m.diskFormatted, level: 0)
+                metricBlock(
+                    title: L("metric.disk"),
+                    value: m.diskReadBytesPerSec.map { "↓\(SystemMetrics.rateString($0))" } ?? "—",
+                    detail: m.diskWriteBytesPerSec.map { "↑\(SystemMetrics.rateString($0))" } ?? L("metric.disk_waiting"),
+                    level: 0
+                )
+                .help(L("metric.disk_help"))
+                .frame(width: wDisk, alignment: .leading)
+
+                metricBlock(title: L("metric.page_io"), value: L("metric.throughput"), detail: m.pageIOFormatted, level: 0)
+                    .help(L("metric.page_io_help"))
                     .frame(width: wRest, alignment: .leading)
 
                 metricBlock(

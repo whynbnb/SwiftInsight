@@ -80,7 +80,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - **CPU** — user/system, per-core rings (efficiency / performance colors), adaptive multi-row or bar layout for high core counts  
 - **Memory** — app / wired / compressed / available  
 - **Memory pressure** — aligned with Activity Monitor jetsam (`kern.memorystatus_vm_pressure_level`)  
-- Swap, network throughput, page in/out, load average  
+- Swap, network throughput, block-device disk throughput, page in/out, load average
 - Optional **CPU frequency / temperature** when the privileged Helper is installed  
 
 ### Top consumers sidebar

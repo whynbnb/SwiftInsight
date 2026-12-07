@@ -1,5 +1,7 @@
 import Foundation
 import Darwin
+import IOKit
+import IOKit.storage
 
 /// 采集整机 CPU / 内存 / Swap / 网络 / 磁盘吞吐
 /// 注意：sample() 必须在同一后台队列串行调用以维护差分状态。
@@ -9,7 +11,8 @@ enum SystemMetricsCollector {
     nonisolated(unsafe) private static var previousCPU: host_cpu_load_info?
     nonisolated(unsafe) private static var previousCoreTicks: [[UInt32]]?
     nonisolated(unsafe) private static var previousNet: (inBytes: UInt64, outBytes: UInt64, time: TimeInterval)?
-    nonisolated(unsafe) private static var previousDisk: (read: UInt64, write: UInt64, time: TimeInterval)?
+    nonisolated(unsafe) private static var previousPageIO: (read: UInt64, write: UInt64, time: TimeInterval)?
+    nonisolated(unsafe) private static var previousDisk: DiskCounters?
     /// 上一帧有效 CPU 结果，供首帧/无效差分时回退
     nonisolated(unsafe) private static var lastValidCPU: (user: Double, system: Double, idle: Double, nice: Double)?
     nonisolated(unsafe) private static var lastValidCores: [Double]?
@@ -45,7 +48,7 @@ enum SystemMetricsCollector {
             let pageSize = UInt64(getpagesize())
             fillMemory(&metrics, vmStats: vmStats, pageSize: pageSize)
             if mode == .full {
-                fillDisk(&metrics, vmStats: vmStats, pageSize: pageSize)
+                fillPageIO(&metrics, vmStats: vmStats, pageSize: pageSize)
             }
         }
 
@@ -55,6 +58,7 @@ enum SystemMetricsCollector {
             fillSwap(&metrics)
             fillLoad(&metrics)
             fillNetwork(&metrics)
+            fillDisk(&metrics)
             fillPublicFrequency(&metrics)
         }
         return metrics
@@ -374,23 +378,80 @@ enum SystemMetricsCollector {
         previousNet = (inBytes, outBytes, now)
     }
 
-    // MARK: - Disk（用 pageins/pageouts 近似换页压力，非真实磁盘吞吐）
+    // MARK: - Page I/O and block-device throughput
 
-    private static func fillDisk(_ metrics: inout SystemMetrics, vmStats: vm_statistics64, pageSize: UInt64) {
+    private static func fillPageIO(_ metrics: inout SystemMetrics, vmStats: vm_statistics64, pageSize: UInt64) {
         let read = UInt64(vmStats.pageins) * pageSize
         let write = UInt64(vmStats.pageouts) * pageSize
         let now = ProcessInfo.processInfo.systemUptime
 
-        if let prev = previousDisk {
+        if let prev = previousPageIO {
             let dt = now - prev.time
             if dt > 0.05 {
                 let readDelta = read >= prev.read ? read - prev.read : 0
                 let writeDelta = write >= prev.write ? write - prev.write : 0
-                metrics.diskReadBytesPerSec = Double(readDelta) / dt
-                metrics.diskWriteBytesPerSec = Double(writeDelta) / dt
+                metrics.pageInBytesPerSec = Double(readDelta) / dt
+                metrics.pageOutBytesPerSec = Double(writeDelta) / dt
             }
         }
-        previousDisk = (read, write, now)
+        previousPageIO = (read, write, now)
+    }
+
+    struct DiskCounters {
+        struct Bytes {
+            let read: UInt64
+            let written: UInt64
+        }
+
+        let devices: [UInt64: Bytes]
+        let uptime: TimeInterval
+
+        func rates(since previous: Self?) -> (read: Double, written: Double)? {
+            guard let previous else { return nil }
+            let elapsed = uptime - previous.uptime
+            guard elapsed > 0.05, elapsed <= 20 else { return nil }
+            var read: Double = 0
+            var written: Double = 0
+            var matched = false
+            for (id, counters) in devices {
+                guard let before = previous.devices[id], counters.read >= before.read,
+                      counters.written >= before.written else { continue }
+                matched = true
+                read += Double(counters.read - before.read)
+                written += Double(counters.written - before.written)
+            }
+            guard matched else { return nil }
+            return (read / elapsed, written / elapsed)
+        }
+    }
+
+    private static func fillDisk(_ metrics: inout SystemMetrics) {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOBlockStorageDriverClass), &iterator) == KERN_SUCCESS else {
+            previousDisk = nil
+            return
+        }
+        defer { IOObjectRelease(iterator) }
+
+        var devices: [UInt64: DiskCounters.Bytes] = [:]
+        while case let driver = IOIteratorNext(iterator), driver != 0 {
+            defer { IOObjectRelease(driver) }
+            var id: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(driver, &id) == KERN_SUCCESS,
+                  let property = IORegistryEntryCreateCFProperty(
+                      driver, kIOBlockStorageDriverStatisticsKey as CFString, kCFAllocatorDefault, 0
+                  )?.takeRetainedValue(),
+                  let stats = property as? [String: NSNumber],
+                  let read = stats[kIOBlockStorageDriverStatisticsBytesReadKey],
+                  let written = stats[kIOBlockStorageDriverStatisticsBytesWrittenKey] else { continue }
+            devices[id] = .init(read: read.uint64Value, written: written.uint64Value)
+        }
+
+        let counters = DiskCounters(devices: devices, uptime: ProcessInfo.processInfo.systemUptime)
+        let rates = counters.rates(since: previousDisk)
+        metrics.diskReadBytesPerSec = rates?.read
+        metrics.diskWriteBytesPerSec = rates?.written
+        previousDisk = counters
     }
 }
 
