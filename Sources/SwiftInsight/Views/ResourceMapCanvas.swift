@@ -388,40 +388,95 @@ private struct ResourceMapLabelView: View {
 }
 
 /// Transparent pointer layer: one AppKit view hit-tests the whole map, so
-/// switching and clicking never rebuild a per-tile view tree.
+/// switching and clicking never rebuild a per-tile view tree. Hover state is
+/// re-resolved after every refresh, so the highlight and tooltip follow the
+/// tile that is currently under a stationary pointer.
 struct ResourceMapPointerLayer: View {
     let plan: ResourceMapPlan
     let selectedPID: Int32?
     let onPerform: (ResourceMapPlan.Action) -> Void
-    @State private var hovered: CGRect?
+    @State private var hovered: Hover?
+    @State private var bubbleSize = CGSize.zero
+
+    private struct Hover {
+        var hit: ResourceMapPlan.Hit
+        var point: CGPoint
+    }
 
     var body: some View {
-        ZStack {
-            Canvas { context, _ in
-                if let hovered {
-                    let path = Path(roundedRect: hovered.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
-                    context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    if let rect = hovered?.hit.rect {
+                        let path = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
+                        context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+                    }
+                    if let selectedPID, let rect = plan.selectedRects[selectedPID] {
+                        let path = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
+                        context.stroke(path, with: .color(.accentColor), lineWidth: 2)
+                    }
                 }
-                if let selectedPID, let rect = plan.selectedRects[selectedPID] {
-                    let path = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 4)
-                    context.stroke(path, with: .color(.accentColor), lineWidth: 2)
-                }
-            }
-            .allowsHitTesting(false)
+                .allowsHitTesting(false)
 
-            ResourceMapMouseLayer(plan: plan) { hit in
-                let rect = hit?.rect
-                if rect != hovered { hovered = rect }
-            } onPerform: { action in
-                onPerform(action)
+                if let hovered {
+                    ResourceMapTooltip(text: hovered.hit.tooltip)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { bubbleSize = $0 }
+                        .position(bubbleCenter(in: geometry.size, at: hovered.point))
+                        .allowsHitTesting(false)
+                }
+
+                ResourceMapMouseLayer(plan: plan) { hit, point in
+                    if let hit, let point {
+                        hovered = Hover(hit: hit, point: point)
+                    } else {
+                        hovered = nil
+                    }
+                } onPerform: { action in
+                    onPerform(action)
+                }
             }
         }
+    }
+
+    private func bubbleCenter(in size: CGSize, at point: CGPoint) -> CGPoint {
+        let width = bubbleSize.width > 1 ? bubbleSize.width : 240
+        let height = bubbleSize.height > 1 ? bubbleSize.height : 58
+        var x = point.x + 14
+        var y = point.y + 18
+        if x + width > size.width - 6 { x = point.x - width - 14 }
+        if y + height > size.height - 6 { y = point.y - height - 14 }
+        x = min(max(x, 6), max(6, size.width - width - 6))
+        y = min(max(y, 6), max(6, size.height - height - 6))
+        return CGPoint(x: x + width / 2, y: y + height / 2)
+    }
+}
+
+/// Lightweight hover bubble. AppKit's tooltip waits for its own timer, which is
+/// slow for a surface that refreshes every couple of seconds.
+private struct ResourceMapTooltip: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 260, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(.separator, lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
     }
 }
 
 private struct ResourceMapMouseLayer: NSViewRepresentable {
     let plan: ResourceMapPlan
-    let onHover: (ResourceMapPlan.Hit?) -> Void
+    let onHover: (ResourceMapPlan.Hit?, CGPoint?) -> Void
     let onPerform: (ResourceMapPlan.Action) -> Void
 
     func makeNSView(context: Context) -> MouseView {
@@ -436,10 +491,11 @@ private struct ResourceMapMouseLayer: NSViewRepresentable {
 
     final class MouseView: NSView {
         private var plan: ResourceMapPlan?
-        private var onHover: ((ResourceMapPlan.Hit?) -> Void)?
+        private var onHover: ((ResourceMapPlan.Hit?, CGPoint?) -> Void)?
         private var onPerform: ((ResourceMapPlan.Action) -> Void)?
         private var hoveredRect: CGRect?
         private var hoveredID: String?
+        private var tooltip: String?
         private var lastPoint: CGPoint?
         private var downPoint: NSPoint?
 
@@ -449,7 +505,7 @@ private struct ResourceMapMouseLayer: NSViewRepresentable {
 
         func apply(
             plan: ResourceMapPlan,
-            onHover: @escaping (ResourceMapPlan.Hit?) -> Void,
+            onHover: @escaping (ResourceMapPlan.Hit?, CGPoint?) -> Void,
             onPerform: @escaping (ResourceMapPlan.Action) -> Void
         ) {
             let changed = self.plan?.key != plan.key
@@ -457,14 +513,8 @@ private struct ResourceMapMouseLayer: NSViewRepresentable {
             self.onHover = onHover
             self.onPerform = onPerform
             if changed {
-                // Keep the tooltip and highlight on the same tile across refreshes;
-                // recompute its rectangle without restarting AppKit's tooltip timer.
-                hoveredRect = nil
-                let point = lastPoint
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    if let point { self.updateHover(at: point) } else { self.onHover?(nil) }
-                }
+                // The tiles may have moved; re-evaluate whatever is under the pointer.
+                DispatchQueue.main.async { [weak self] in self?.refreshHoverFromPointer() }
             }
         }
 
@@ -479,17 +529,17 @@ private struct ResourceMapMouseLayer: NSViewRepresentable {
             ))
         }
 
+        override func mouseEntered(with event: NSEvent) {
+            updateHover(at: convert(event.locationInWindow, from: nil))
+        }
+
         override func mouseMoved(with event: NSEvent) {
             updateHover(at: convert(event.locationInWindow, from: nil))
         }
 
         override func mouseExited(with event: NSEvent) {
             lastPoint = nil
-            hoveredID = nil
-            hoveredRect = nil
-            toolTip = nil
-            onHover?(nil)
-            NSCursor.arrow.set()
+            clearHover()
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -510,25 +560,39 @@ private struct ResourceMapMouseLayer: NSViewRepresentable {
             downPoint = nil
         }
 
+        private func refreshHoverFromPointer() {
+            guard let lastPoint else { return }
+            let point: CGPoint
+            if let window, window.isVisible {
+                let current = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                point = bounds.contains(current) ? current : lastPoint
+            } else {
+                point = lastPoint
+            }
+            updateHover(at: point)
+        }
+
         private func updateHover(at point: CGPoint) {
             lastPoint = point
             guard let hit = plan?.hit(at: point) else {
-                hoveredID = nil
-                hoveredRect = nil
-                toolTip = nil
-                onHover?(nil)
-                NSCursor.arrow.set()
+                clearHover()
                 return
             }
-            if hit.rect != hoveredRect {
-                hoveredRect = hit.rect
-                onHover?(hit)
-            }
-            if hit.id != hoveredID {
-                hoveredID = hit.id
-                toolTip = hit.tooltip
-            }
+            let changed = hit.id != hoveredID || hit.rect != hoveredRect || hit.tooltip != tooltip
+            hoveredID = hit.id
+            hoveredRect = hit.rect
+            tooltip = hit.tooltip
+            if changed { onHover?(hit, point) }
             NSCursor.pointingHand.set()
+        }
+
+        private func clearHover() {
+            guard hoveredID != nil || hoveredRect != nil else { return }
+            hoveredID = nil
+            hoveredRect = nil
+            tooltip = nil
+            onHover?(nil, nil)
+            NSCursor.arrow.set()
         }
     }
 }
