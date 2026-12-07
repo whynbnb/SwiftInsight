@@ -7,19 +7,19 @@ import SwiftUI
 // Metal 资源，常驻内存与峰值都明显偏高。这里改用 Canvas 直接绘制路径，
 // 视觉与交互保持不变，但不再链接 Charts 框架。
 
-private struct SparkPoint {
+struct SparkPoint {
     let date: Date
     let value: Double
 }
 
-private struct SparkSeries {
+struct SparkSeries {
     let color: Color
     let fillOpacity: Double
     let points: [SparkPoint]
 }
 
 /// 单条或多条折线（含可选面积填充）。x 轴按时间、y 轴按数值线性映射。
-private struct SparklineCanvas: View {
+struct SparklineCanvas: View {
     let series: [SparkSeries]
     /// nil = 按数据最大值自动留白
     var yUpperBound: Double? = nil

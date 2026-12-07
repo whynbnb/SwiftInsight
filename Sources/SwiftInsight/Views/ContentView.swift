@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var selectedPID: Int32?
     @State private var processToScrollTo: Int32?
     @State private var showAnomalies = false
+    @State private var showWatches = false
     @State private var showTerminateConfirm = false
     @State private var terminateForce = false
     /// 弹确认框时的进程身份：防止确认期间 PID 被复用后误杀新进程
@@ -58,6 +59,12 @@ struct ContentView: View {
         }
         .alert(L("mb.process_exited"), isPresented: $monitor.locateFailed) {}
         .sheet(isPresented: $showAnomalies) { AnomalyHistoryView(store: monitor.anomalies) }
+        .sheet(isPresented: $showWatches) {
+            ResourceWatchView(
+                store: monitor.watches, groups: groupStore,
+                selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:))
+            )
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -66,6 +73,13 @@ struct ContentView: View {
                     Label(L("anomaly.title"), systemImage: "waveform.path.ecg")
                 }
                 .help(L("anomaly.title"))
+
+                Button {
+                    showWatches = true
+                } label: {
+                    Label(L("watch.title"), systemImage: "star")
+                }
+                .help(L("watch.title"))
 
                 Picker(L("settings.refresh"), selection: $monitor.refreshInterval) {
                     Text(L("settings.1s")).tag(1.0)
