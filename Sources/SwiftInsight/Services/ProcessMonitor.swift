@@ -695,12 +695,14 @@ final class ProcessMonitor: ObservableObject {
         // 按应用聚合时忽略前后台范围筛选，避免同应用的 helper 被拆散
         let outermostApp = request.mode == .application || request.mode == .resourceMap
         let effectiveScope: ProcessScope = request.mode == .application ? .all : request.processScope
+        let mapGroupKeys = request.mode == .resourceMap ? ResourceMap.groupKeys(for: request.processes) : nil
         var filtered = filterProcesses(
             processes: request.processes,
             categoryFilter: request.categoryFilter,
             processScope: effectiveScope,
             filterText: request.filterText,
-            outermostApp: outermostApp
+            outermostApp: outermostApp,
+            mapGroupKeys: mapGroupKeys
         )
         // 自定义分组：在分类/范围/搜索之上再筛一层
         if let pids = request.memberPIDs {
@@ -741,7 +743,7 @@ final class ProcessMonitor: ObservableObject {
                 rollupWhenCollapsed: false
             ))
         case .resourceMap:
-            return .map(ResourceMap(metric: request.mapMetric, processes: filtered))
+            return .map(ResourceMap(metric: request.mapMetric, processes: filtered, groupKeys: mapGroupKeys ?? [:]))
         }
     }
 
@@ -773,7 +775,8 @@ final class ProcessMonitor: ObservableObject {
         categoryFilter: ProcessCategory?,
         processScope: ProcessScope,
         filterText: String,
-        outermostApp: Bool = false
+        outermostApp: Bool = false,
+        mapGroupKeys: [Int32: String]? = nil
     ) -> [MonitoredProcess] {
         var list = processes
 
@@ -788,7 +791,7 @@ final class ProcessMonitor: ObservableObject {
         let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if !q.isEmpty {
             // 搜索命中时保留同组相关进程（通过名称族 / app 路径）
-            let matched = list.filter {
+            let matched = (mapGroupKeys == nil ? list : processes).filter {
                 $0.name.lowercased().contains(q)
                     || $0.path.lowercased().contains(q)
                     || ($0.bundleIdentifier?.lowercased().contains(q) ?? false)
@@ -797,6 +800,9 @@ final class ProcessMonitor: ObservableObject {
             }
             if matched.isEmpty {
                 list = []
+            } else if let mapGroupKeys {
+                let keys = Set(matched.compactMap { mapGroupKeys[$0.pid] })
+                list = list.filter { mapGroupKeys[$0.pid].map(keys.contains) ?? false }
             } else {
                 // 先构建一次索引；之前每次 map 都重新构建整张表，搜索时会非常慢
                 let byPID = Dictionary(

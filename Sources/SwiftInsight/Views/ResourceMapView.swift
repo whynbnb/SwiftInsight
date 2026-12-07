@@ -5,9 +5,24 @@ struct ResourceMapView: View {
     @Binding var metric: ResourceMapMetric
     let selectedPID: Int32?
     let onSelect: (MonitoredProcess) -> Void
+    @State private var showsHierarchy = true
+    @State private var focusPath: [String] = []
+
+    private func focusedGroups(in entries: [ResourceMap.Entry]) -> [ResourceMap.Entry] {
+        var groups: [ResourceMap.Entry] = []
+        var level = entries
+        for id in focusPath {
+            guard let group = level.first(where: { $0.id == id }), !group.children.isEmpty else { break }
+            groups.append(group)
+            level = group.children
+        }
+        return groups
+    }
 
     var body: some View {
         let current = map.flatMap { $0.metric == metric ? $0 : nil }
+        let groups = focusedGroups(in: current?.entries ?? [])
+        let focused = showsHierarchy ? groups.last : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Picker(L("map.metric"), selection: $metric) {
@@ -25,29 +40,55 @@ struct ResourceMapView: View {
                     .lineLimit(1)
                     .help(L(metric == .cpu ? "map.cpu_help" : "map.memory_help"))
 
+                Toggle(L("map.hierarchy"), isOn: $showsHierarchy)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .fixedSize()
+                    .help(L("map.hierarchy_help"))
+
                 Spacer(minLength: 8)
 
                 if let current, current.sampledProcessCount > 0 {
-                    Text(metric.formatted(current.total))
+                    Text(metric.formatted(focused?.value ?? current.total))
                         .font(.callout.weight(.semibold).monospacedDigit())
-                    Text(String(format: L("map.coverage"), current.sampledProcessCount, current.processCount))
+                    Text(String(format: L("map.coverage"), focused?.sampledCount ?? current.sampledProcessCount,
+                                focused?.count ?? current.processCount))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .help(L("map.coverage_help"))
                 }
             }
 
+            if let focused {
+                HStack(spacing: 8) {
+                    Button {
+                        focusPath = Array(groups.dropLast().map(\.id))
+                    } label: {
+                        Label(L("map.back"), systemImage: "chevron.left")
+                    }
+                    .buttonStyle(.borderless)
+                    .fixedSize()
+
+                    Text(groups.map(\.name).joined(separator: " › "))
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if let process = focused.process {
+                        Button(L("map.process_details")) { onSelect(process) }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                .font(.caption)
+            }
+
             GeometryReader { geometry in
                 if let current, !current.entries.isEmpty {
-                    let rectangles = current.rectangles(in: geometry.size)
-                    ForEach(Array(zip(current.entries, rectangles)), id: \.0.id) { entry, rect in
-                        // Keep tiny tiles visible without using a gap wider than the tile.
-                        let gap = min(1.5, rect.width / 6, rect.height / 6)
-                        let tile = rect.insetBy(dx: gap, dy: gap)
-                        ResourceMapTile(entry: entry, metric: current.metric, size: tile.size,
-                                        selected: entry.process.map { $0.pid == selectedPID } ?? false,
-                                        onSelect: onSelect)
-                            .position(x: tile.midX, y: tile.midY)
+                    ResourceMapTiles(entries: focused?.children ?? current.entries,
+                                     metric: current.metric, size: geometry.size, showsHierarchy: showsHierarchy,
+                                     selectedPID: selectedPID, onSelect: onSelect,
+                                     insideGroup: focused != nil) { path in
+                        focusPath = groups.map(\.id) + path
                     }
                 } else {
                     ContentUnavailableView(emptyTitle(current), systemImage: "square.grid.3x3")
@@ -66,7 +107,8 @@ struct ResourceMapView: View {
                         CategoryBadge(category: category)
                     }
                     Spacer(minLength: 8)
-                    Text(String(format: L("map.entries"), current.entryCount))
+                    Text(focused.map { String(format: L("map.process_count"), $0.count) }
+                         ?? String(format: L("map.entries"), current.entryCount))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -74,6 +116,12 @@ struct ResourceMapView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .onChange(of: showsHierarchy) { _, enabled in
+            if !enabled { focusPath = [] }
+        }
+        .onChange(of: current.map { _ in groups.map(\.id) }) { _, path in
+            if let path, path != focusPath { focusPath = path }
+        }
     }
 
     private func emptyTitle(_ map: ResourceMap?) -> String {
@@ -84,14 +132,50 @@ struct ResourceMapView: View {
     }
 }
 
+private struct ResourceMapTiles: View {
+    let entries: [ResourceMap.Entry]
+    let metric: ResourceMapMetric
+    let size: CGSize
+    let showsHierarchy: Bool
+    let selectedPID: Int32?
+    let onSelect: (MonitoredProcess) -> Void
+    let insideGroup: Bool
+    let onFocus: ([String]) -> Void
+    var depth = 0
+
+    var body: some View {
+        let rectangles = ResourceMap.rectangles(for: entries, in: size)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(zip(entries, rectangles)), id: \.0.id) { entry, rect in
+                // Keep small tiles visible without using a gap wider than the tile.
+                let gap = min(1.5, rect.width / 6, rect.height / 6)
+                let tile = rect.insetBy(dx: gap, dy: gap)
+                let showsChildren = showsHierarchy && !entry.children.isEmpty
+                ResourceMapTile(entry: entry, metric: metric, size: tile.size,
+                                onSelect: onSelect, showsChildren: showsChildren,
+                                insideGroup: insideGroup, depth: depth, onFocus: onFocus,
+                                selectedPID: selectedPID)
+                    .position(x: tile.midX, y: tile.midY)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+    }
+}
+
 private struct ResourceMapTile: View {
     let entry: ResourceMap.Entry
     let metric: ResourceMapMetric
     let size: CGSize
-    let selected: Bool
     let onSelect: (MonitoredProcess) -> Void
+    let showsChildren: Bool
+    let insideGroup: Bool
+    let depth: Int
+    let onFocus: ([String]) -> Void
+    let selectedPID: Int32?
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
+
+    private var selected: Bool { entry.process.map { $0.pid == selectedPID } ?? false }
 
     private static let tileColors: [Color] = [
         Color(red: 0.33, green: 0.55, blue: 0.96), // Blue
@@ -124,9 +208,46 @@ private struct ResourceMapTile: View {
         let tint = tileColor
         let value = metric.formatted(entry.value)
         Group {
-            if let process = entry.process {
+            if showsChildren, depth < 4, size.width >= 118, size.height >= 82 {
+                VStack(spacing: 0) {
+                    Button { onFocus([entry.id]) } label: {
+                        HStack(spacing: 5) {
+                            title(font: .caption.weight(.semibold))
+                            Text(value)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 6)
+                        .frame(height: 23)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(tooltip(value: value))
+                    .accessibilityLabel(entry.name)
+                    .accessibilityValue(accessibilityValue(value))
+                    .accessibilityHint(L("map.zoom"))
+
+                    ResourceMapTiles(entries: entry.children, metric: metric,
+                                     size: CGSize(width: size.width - 6, height: size.height - 26),
+                                     showsHierarchy: true, selectedPID: selectedPID, onSelect: onSelect,
+                                     insideGroup: true, onFocus: { onFocus([entry.id] + $0) }, depth: depth + 1)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 4))
+                }
+                .padding(.bottom, 3)
+                .frame(width: size.width, height: size.height)
+                .background(tint.opacity(opacity), in: shape)
+            } else if showsChildren || entry.process != nil {
                 Button {
-                    onSelect(process)
+                    if showsChildren {
+                        onFocus([entry.id])
+                    } else if let process = entry.process {
+                        onSelect(process)
+                    }
                 } label: {
                     label(value: value, shape: shape, tint: tint, opacity: opacity)
                 }
@@ -134,8 +255,9 @@ private struct ResourceMapTile: View {
                 .onHover { isHovered = $0 }
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityLabel(entry.name)
-                .accessibilityValue("\(metric.title) \(value) · \(process.category.displayName)")
-                .help(tooltip(for: process, value: value))
+                .accessibilityValue(accessibilityValue(value))
+                .accessibilityHint(showsChildren ? L("map.zoom") : L("map.process_details"))
+                .help(tooltip(value: value))
             } else {
                 label(value: value, shape: shape, tint: tint, opacity: opacity)
                     .accessibilityLabel(entry.name)
@@ -143,25 +265,29 @@ private struct ResourceMapTile: View {
                     .help("\(entry.name) · \(metric.title) \(value)")
             }
         }
+        .overlay {
+            let border = tint.opacity(isHovered ? 0.70 : (showsChildren ? 0.50 : 0.36))
+            let width = min(selected ? 2 : 1, size.width / 3, size.height / 3)
+            shape.strokeBorder(selected ? Color.accentColor : border, lineWidth: width)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .clipShape(shape)
     }
 
     private func label(value: String, shape: RoundedRectangle, tint: Color, opacity: Double) -> some View {
         VStack(spacing: 2) {
             if size.width >= 48, size.height >= 20 {
                 HStack(spacing: 4) {
-                    if let category = entry.process?.category {
-                        Circle()
-                            .fill(category.tint)
-                            .strokeBorder(.primary.opacity(0.25), lineWidth: 0.5)
-                            .frame(width: 6, height: 6)
+                    title(font: size.width >= 140 && size.height >= 74 ? .callout.weight(.semibold) : .caption.weight(.semibold))
+                    if showsChildren {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    Text(entry.name)
-                        .font(size.width >= 140 && size.height >= 74 ? .callout.weight(.semibold) : .caption.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
                 if size.height >= 38 {
-                    Text(value)
+                    Text(tileReading(value))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -171,17 +297,41 @@ private struct ResourceMapTile: View {
         .padding(.horizontal, 5)
         .frame(width: size.width, height: size.height)
         .background(tint.opacity(opacity + (isHovered || selected ? 0.14 : 0)), in: shape)
-        .overlay {
-            shape.strokeBorder(selected ? Color.accentColor : tint.opacity(isHovered ? 0.70 : 0.36),
-                               lineWidth: selected ? 2 : 1)
-        }
-        .clipShape(shape)
         .contentShape(shape)
     }
 
-    private func tooltip(for process: MonitoredProcess, value: String) -> String {
+    private func title(font: Font) -> some View {
+        HStack(spacing: 4) {
+            if let category = entry.process?.category {
+                Circle()
+                    .fill(category.tint)
+                    .strokeBorder(.primary.opacity(0.25), lineWidth: 0.5)
+                    .frame(width: 6, height: 6)
+            }
+            Text(entry.name)
+                .font(font)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+
+    private func tileReading(_ value: String) -> String {
+        guard insideGroup, size.width >= 135, let process = entry.process else { return value }
+        return "\(value) · PID \(process.pid)"
+    }
+
+    private func accessibilityValue(_ value: String) -> String {
+        guard let process = entry.process else { return "\(metric.title) \(value)" }
+        return "\(metric.title) \(value) · \(process.category.displayName) · PID \(process.pid)"
+    }
+
+    private func tooltip(value: String) -> String {
         let coverage = String(format: L("map.coverage"), entry.sampledCount, entry.count)
-        return "\(entry.name) · \(process.category.displayName)\n\(metric.title) \(value) · \(coverage)\n"
-            + String(format: L("map.open_process"), process.name, process.pid)
+        let summary = "\(entry.name)\n\(accessibilityValue(value)) · \(coverage)"
+        if showsChildren {
+            return "\(summary) · \(String(format: L("map.process_count"), entry.count))\n\(L("map.zoom"))"
+        }
+        guard let process = entry.process else { return summary }
+        return summary + "\n" + String(format: L("map.open_process"), process.name, process.pid)
     }
 }
