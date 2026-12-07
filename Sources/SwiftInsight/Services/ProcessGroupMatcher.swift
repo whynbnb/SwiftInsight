@@ -122,20 +122,6 @@ enum ProcessGroupMatcher {
         return memberships
     }
 
-    /// 分组命中的进程 PID（含后代展开与分组引用）
-    static func matchedProcessIDs(
-        group: ProcessFilterGroup,
-        groups: [ProcessFilterGroup],
-        processes: [MonitoredProcess],
-        savedRules: [UUID: SavedGroupRule] = [:]
-    ) -> Set<Int32> {
-        groupMemberships(
-            groups: groups,
-            processes: processes,
-            savedRules: savedRules
-        )[group.id] ?? []
-    }
-
     static func evaluate(
         _ node: GroupConditionNode,
         process: MonitoredProcess,

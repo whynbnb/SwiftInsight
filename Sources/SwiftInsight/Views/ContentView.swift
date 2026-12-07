@@ -511,13 +511,7 @@ struct SummaryBarView: View {
     /// 当前选中的自定义分组占用（按分组全量成员统计，不受表格搜索影响）
     private var selectedGroupUsage: GroupUsage? {
         guard let group = groupStore.group(with: monitor.groupFilterID) else { return nil }
-        let savedRules = groupStore.savedRulesByID
-        let pids = ProcessGroupMatcher.matchedProcessIDs(
-            group: group,
-            groups: groupStore.groups,
-            processes: monitor.processes,
-            savedRules: savedRules
-        )
+        let pids = monitor.memberPIDs(in: group.id)
         var cpu = 0.0
         var memory: UInt64 = 0
         var count = 0

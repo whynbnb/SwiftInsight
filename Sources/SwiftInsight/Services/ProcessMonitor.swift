@@ -118,6 +118,7 @@ final class ProcessMonitor: ObservableObject {
     /// 最近一次含进程的采样（面板 Top 重建用，不对外发布）
     private var lastProcessSample: [MonitoredProcess] = []
     private var isRecomputeScheduled = false
+    @Published private var groupMemberships: [UUID: Set<Int32>] = [:]
     private let detailScanInterval: TimeInterval = 5.0
     private let sampleQueue = DispatchQueue(label: "com.swiftinsight.process-sample", qos: .utility)
     private let historyStore = MetricsHistoryStore()
@@ -221,7 +222,7 @@ final class ProcessMonitor: ObservableObject {
                        groups.first(where: { $0.id == id })?.isHidden != false {
                         self.groupFilterID = nil
                     }
-                    self.recomputeGroupCounts()
+                    self.refreshGroupMemberships()
                     self.recomputeDisplayed()
                 }
         }
@@ -232,11 +233,11 @@ final class ProcessMonitor: ObservableObject {
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
                     guard let self else { return }
-                    self.recomputeGroupCounts()
+                    self.refreshGroupMemberships()
                     self.recomputeDisplayed()
                 }
         }
-        recomputeGroupCounts()
+        refreshGroupMemberships()
     }
 
     /// 选择自定义分组（nil = 取消）；与内置分类互斥。隐藏分组不可被选中
@@ -262,25 +263,27 @@ final class ProcessMonitor: ObservableObject {
         categoryFilter = category
     }
 
-    /// 统计每个自定义分组命中的进程数（侧栏角标）
-    private func recomputeGroupCounts() {
-        let groups = ProcessGroupStore.shared.groups
-        guard !groups.isEmpty else {
-            if !groupCounts.isEmpty { groupCounts = [:] }
-            return
+    /// 侧栏计数、列表和资源汇总共用当前快照的分组成员。
+    private func refreshGroupMemberships() {
+        let store = ProcessGroupStore.shared
+        let groups = store.groups
+        let memberships: [UUID: Set<Int32>]
+        if processes.isEmpty || groups.isEmpty {
+            memberships = [:]
+        } else {
+            memberships = ProcessGroupMatcher.groupMemberships(
+                groups: groups,
+                processes: processes,
+                savedRules: store.savedRulesByID
+            )
         }
-        let savedRules = ProcessGroupStore.shared.savedRulesByID
-        let memberships = ProcessGroupMatcher.groupMemberships(
-            groups: groups,
-            processes: processes,
-            savedRules: savedRules
-        )
-        var counts: [UUID: Int] = [:]
-        counts.reserveCapacity(groups.count)
-        for group in groups {
-            counts[group.id] = memberships[group.id]?.count ?? 0
-        }
+        if memberships != groupMemberships { groupMemberships = memberships }
+        let counts = memberships.mapValues(\.count)
         if counts != groupCounts { groupCounts = counts }
+    }
+
+    func memberPIDs(in groupID: UUID) -> Set<Int32> {
+        groupMemberships[groupID] ?? []
     }
 
     // MARK: - View state persistence
@@ -431,6 +434,7 @@ final class ProcessMonitor: ObservableObject {
         if !menuBarMemoryTops.isEmpty { menuBarMemoryTops = [] }
         lastProcessSample = []
         summary = ResourceSummary()
+        if !groupMemberships.isEmpty { groupMemberships = [:] }
         if !groupCounts.isEmpty { groupCounts = [:] }
         previousCPU = [:]
         classificationCache = [:]
@@ -565,13 +569,7 @@ final class ProcessMonitor: ObservableObject {
         )
         // 自定义分组：在分类/范围/搜索之上再筛一层
         if let group = ProcessGroupStore.shared.group(with: groupFilterID) {
-            let savedRules = ProcessGroupStore.shared.savedRulesByID
-            let pids = ProcessGroupMatcher.matchedProcessIDs(
-                group: group,
-                groups: ProcessGroupStore.shared.groups,
-                processes: processes,
-                savedRules: savedRules
-            )
+            let pids = memberPIDs(in: group.id)
             filtered = filtered.filter { pids.contains($0.pid) }
         }
 
@@ -866,8 +864,8 @@ final class ProcessMonitor: ObservableObject {
 
         // 与上面的 @Published 更新处于同一个 runloop turn：
         // SwiftUI 只重绘一次，避免每个采样触发两轮视图更新。
+        refreshGroupMemberships()
         recomputeDisplayedNow()
-        recomputeGroupCounts()
         refreshInspectedDetail(force: false)
     }
 
