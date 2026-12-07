@@ -119,7 +119,7 @@ struct ResourceMap: Sendable {
     }
 
     init(metric: ResourceMapMetric, processes: [MonitoredProcess], groupKeys: [Int32: String],
-         includesHierarchy: Bool = true) {
+         includesHierarchy: Bool = true, expandsRemainder: Bool = false) {
         self.metric = metric
         self.revision = Self.makeRevision()
         processCount = processes.count
@@ -129,7 +129,9 @@ struct ResourceMap: Sendable {
         var measured = 0
         var ranked: [Entry] = []
         for (key, members) in groups {
-            let forest = includesHierarchy ? Self.processEntries(in: members, metric: metric) : []
+            let forest = includesHierarchy
+                ? Self.processEntries(in: members, metric: metric, expandsRemainder: expandsRemainder)
+                : []
             var value = forest.reduce(0) { $0 + $1.value }
             var sampledCount = forest.reduce(0) { $0 + $1.sampledCount }
             if !includesHierarchy {
@@ -153,7 +155,7 @@ struct ResourceMap: Sendable {
                     if node.process?.pid == primary.pid, !node.children.isEmpty { return node.children }
                     return [node]
                 }
-                children = Self.rankedTiles(pieces, in: key)
+                children = Self.rankedTiles(pieces, in: key, keepsRemainderChildren: expandsRemainder)
             }
             ranked.append(Entry(id: key, groupName: name, process: primary, value: value,
                                 sampledCount: sampledCount, count: members.count, children: children))
@@ -162,10 +164,14 @@ struct ResourceMap: Sendable {
         entryCount = ranked.count
         total = ranked.reduce(0) { $0 + $1.value }
         entries = Self.rankedTiles(ranked, in: "map", limit: includesHierarchy ? 80 : 18,
-                                   keepsRemainderChildren: includesHierarchy)
+                                   keepsRemainderChildren: includesHierarchy && expandsRemainder)
     }
 
-    private static func processEntries(in members: [MonitoredProcess], metric: ResourceMapMetric) -> [Entry] {
+    private static func processEntries(
+        in members: [MonitoredProcess],
+        metric: ResourceMapMetric,
+        expandsRemainder: Bool
+    ) -> [Entry] {
         let byPID = Dictionary(uniqueKeysWithValues: members.map { ($0.pid, $0) })
         var roots: [MonitoredProcess] = []
         var childrenByPID: [Int32: [MonitoredProcess]] = [:]
@@ -194,7 +200,8 @@ struct ResourceMap: Sendable {
                          value: own.value + children.reduce(0) { $0 + $1.value },
                          sampledCount: own.sampledCount + children.reduce(0) { $0 + $1.sampledCount },
                          count: 1 + children.reduce(0) { $0 + $1.count },
-                         children: rankedTiles(pieces, in: branchID))
+                         children: rankedTiles(pieces, in: branchID,
+                                               keepsRemainderChildren: expandsRemainder))
         }
 
         let forest = roots.compactMap(build)
@@ -202,8 +209,12 @@ struct ResourceMap: Sendable {
         return forest + members.compactMap(build)
     }
 
-    private static func rankedTiles(_ entries: [Entry], in parentID: String, limit: Int = 80,
-                                    keepsRemainderChildren: Bool = true) -> [Entry] {
+    private static func rankedTiles(
+        _ entries: [Entry],
+        in parentID: String,
+        limit: Int = 80,
+        keepsRemainderChildren: Bool
+    ) -> [Entry] {
         let ranked = entries.sorted { $0.value == $1.value ? $0.id < $1.id : $0.value > $1.value }
 
         // Bound the number of interactive tiles while keeping the tail's share of the map.
@@ -214,7 +225,10 @@ struct ResourceMap: Sendable {
                               value: tail.reduce(0) { $0 + $1.value },
                               sampledCount: tail.reduce(0) { $0 + $1.sampledCount },
                               count: tail.reduce(0) { $0 + $1.count },
-                              children: keepsRemainderChildren ? rankedTiles(Array(tail), in: remainderID) : [])
+                              children: keepsRemainderChildren
+                                  ? rankedTiles(Array(tail), in: remainderID,
+                                                keepsRemainderChildren: keepsRemainderChildren)
+                                  : [])
         return Array(ranked.prefix(limit - 1)) + [remainder]
     }
 

@@ -50,7 +50,7 @@ struct SettingsView: View {
                     Label(L("settings.tab.about"), systemImage: "info.circle")
                 }
         }
-        .frame(width: 560, height: 460)
+        .frame(width: 560, height: 560)
         .id(prefs.language)
         .onAppear {
             monitor.refreshHelperStatus()
@@ -95,6 +95,13 @@ struct SettingsView: View {
             Section(L("settings.view_state")) {
                 Toggle(L("settings.remember_view_state"), isOn: $prefs.rememberViewState)
                 Text(L("settings.remember_view_state.caption"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(L("settings.resource_map")) {
+                Toggle(L("settings.resource_map.other"), isOn: $prefs.expandResourceMapRemainder)
+                Text(L("settings.resource_map.other.caption"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

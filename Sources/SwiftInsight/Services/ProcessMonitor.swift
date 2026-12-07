@@ -163,6 +163,7 @@ final class ProcessMonitor: ObservableObject {
     private var lastAnomalySample: TimeInterval?
     private var lastAnomalyCheckpoint: TimeInterval?
     private var anomalyPreference: AnyCancellable?
+    private var mapPreference: AnyCancellable?
     private var groupStoreCancellable: AnyCancellable?
     private var savedRulesCancellable: AnyCancellable?
 
@@ -221,6 +222,7 @@ final class ProcessMonitor: ObservableObject {
         restoreViewStateIfNeeded()
         bindGroupStore()
         bindAnomalyPreference()
+        bindResourceMapPreference()
         bindWatchTargets()
         isRunning = true
         // 未知分类已从 UI 移除；若仍挂着旧筛选会看起来像「没数据」
@@ -547,7 +549,8 @@ final class ProcessMonitor: ObservableObject {
             let sample = lastProcessSample
             menuBarResourceMap = sample.isEmpty ? nil : ResourceMap(
                 metric: menuBarMapMetric, processes: sample,
-                groupKeys: ResourceMap.groupKeys(for: sample), includesHierarchy: false
+                groupKeys: ResourceMap.groupKeys(for: sample), includesHierarchy: false,
+                expandsRemainder: AppPreferences.shared.expandResourceMapRemainder
             )
         } else {
             menuBarResourceMap = nil
@@ -659,6 +662,7 @@ final class ProcessMonitor: ObservableObject {
         let memberPIDs: Set<Int32>?
         let mode: ListDisplayMode
         let mapMetric: ResourceMapMetric
+        let expandsRemainder: Bool
         let sortColumn: SortColumn
         let sortAscending: Bool
         let expandedGroups: Set<String>
@@ -684,6 +688,7 @@ final class ProcessMonitor: ObservableObject {
             memberPIDs: group.map { memberPIDs(in: $0.id) },
             mode: displayMode,
             mapMetric: resourceMapMetric,
+            expandsRemainder: AppPreferences.shared.expandResourceMapRemainder,
             sortColumn: sortColumn,
             sortAscending: sortAscending,
             expandedGroups: expandedGroups
@@ -765,7 +770,10 @@ final class ProcessMonitor: ObservableObject {
                 rollupWhenCollapsed: false
             ))
         case .resourceMap:
-            return .map(ResourceMap(metric: request.mapMetric, processes: filtered, groupKeys: mapGroupKeys ?? [:]))
+            return .map(ResourceMap(
+                metric: request.mapMetric, processes: filtered, groupKeys: mapGroupKeys ?? [:],
+                expandsRemainder: request.expandsRemainder
+            ))
         }
     }
 
@@ -879,6 +887,22 @@ final class ProcessMonitor: ObservableObject {
     }
 
     // MARK: - Core refresh（三轨：图标 / 面板 / 主窗口）
+
+    /// 「其他低占用项」展开方式变化后，用现有快照重建地图（不重新采样）。
+    private func bindResourceMapPreference() {
+        guard mapPreference == nil else { return }
+        mapPreference = AppPreferences.shared.$expandResourceMapRemainder
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.recomputeDisplayed()
+                if self.menuBarPanelVisible {
+                    self.rebuildMenuBarContent()
+                    self.menuBarPanelUpdate.send()
+                }
+            }
+    }
 
     private func bindAnomalyPreference() {
         guard anomalyPreference == nil else { return }

@@ -86,6 +86,7 @@ final class AppPreferences: ObservableObject {
     private static let hiddenCategoryFiltersKey = "hiddenCategoryFilters"
     private static let menuBarTopCountKey = "menuBarTopCount"
     private static let menuBarDisplayModeKey = "menuBarDisplayMode"
+    private static let expandResourceMapRemainderKey = "resourceMapExpandRemainder"
     nonisolated static let menuBarTopCountRange = 3...15
     nonisolated static let menuBarTopCountDefault = 8
 
@@ -121,6 +122,13 @@ final class AppPreferences: ObservableObject {
 
     @Published var anomalyCaptureEnabled: Bool {
         didSet { UserDefaults.standard.set(anomalyCaptureEnabled, forKey: Self.anomalyCaptureKey) }
+    }
+
+    /// 资源地图中的「其他低占用项」是否展开子进程（默认关闭）
+    @Published var expandResourceMapRemainder: Bool {
+        didSet {
+            UserDefaults.standard.set(expandResourceMapRemainder, forKey: Self.expandResourceMapRemainderKey)
+        }
     }
 
     /// 「谁在吃资源」当前标签页
@@ -195,6 +203,7 @@ final class AppPreferences: ObservableObject {
             : UserDefaults.standard.bool(forKey: Self.rememberViewStateKey)
         rememberViewState = remember
         anomalyCaptureEnabled = UserDefaults.standard.object(forKey: Self.anomalyCaptureKey) as? Bool ?? true
+        expandResourceMapRemainder = UserDefaults.standard.object(forKey: Self.expandResourceMapRemainderKey) as? Bool ?? false
 
         if remember,
            let raw = UserDefaults.standard.string(forKey: Self.rankingTabKey),
@@ -286,6 +295,9 @@ enum L10n {
         "settings.detail_position": "详情面板位置",
         "settings.detail_position.caption": "点击进程后，详情显示在右侧或底部（默认右侧）。",
         "settings.view_state": "界面状态",
+        "settings.resource_map": "资源地图",
+        "settings.resource_map.other": "展开「其他低占用项」",
+        "settings.resource_map.other.caption": "默认把低占用进程合并成一个色块；打开后可在其中继续查看子项。",
         "settings.remember_view_state": "记住界面状态",
         "settings.remember_view_state.caption": "记住分类、前后台筛选、视图模式、排序方式和资源排行标签页；关闭后每次启动恢复默认值。",
 
@@ -315,7 +327,7 @@ enum L10n {
         "map.entries": "%d 个资源组",
         "map.category_dots": "分类标记",
         "map.hierarchy": "显示子进程",
-        "map.hierarchy_help": "在应用色块内按父子关系展开进程。点击分组标题可放大，关闭后只显示汇总。",
+        "map.hierarchy_help": "在应用色块内按父子关系展开进程。点击分组标题可放大，关闭后只显示汇总。「其他低占用项」的展开可在设置中单独控制。",
         "map.back": "返回上一级",
         "map.zoom": "点击放大此分组",
         "map.process_details": "进程详情",
@@ -788,6 +800,9 @@ enum L10n {
         "settings.detail_position": "Detail panel position",
         "settings.detail_position.caption": "Show process details on the right or at the bottom (right by default).",
         "settings.view_state": "View state",
+        "settings.resource_map": "Resource Map",
+        "settings.resource_map.other": "Expand “Other low usage items”",
+        "settings.resource_map.other.caption": "Low-usage processes stay merged into one tile by default. Turn this on to drill into its children.",
         "settings.remember_view_state": "Remember view state",
         "settings.remember_view_state.caption": "Remember category, scope, view mode, sorting, and the ranking tab. When off, defaults are used on every launch.",
 
@@ -815,7 +830,7 @@ enum L10n {
         "map.entries": "Resource groups: %d",
         "map.category_dots": "Category dots",
         "map.hierarchy": "Show child processes",
-        "map.hierarchy_help": "Show nested process tiles within each app. Click a group header to zoom in, or turn this off to show totals only.",
+        "map.hierarchy_help": "Show nested process tiles within each app. Click a group header to zoom in, or turn this off to show totals only. Expanding “Other low usage items” is a separate setting.",
         "map.back": "Back",
         "map.zoom": "Zoom into this group",
         "map.process_details": "Process Details",

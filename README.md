@@ -76,7 +76,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - **Grouped** — aggregate multi-process apps into expandable groups  
 - **By App** — group by the outermost `.app` bundle, merging nested helper apps (e.g. Edge helpers) and ignoring the foreground/background scope filter  
 - **Parent** — real PPID tree; detached processes of the same app (e.g. crashpad handlers) are attached to the app's main process
-- **Resource Map** — choose it under View and switch between CPU and resident memory (RSS). Tile size reflects usage within the current filters, background colors distinguish apps, and the labeled tiles show process categories with dots. Hover for usage and sample coverage.
+- **Resource Map** — choose it under View and switch between CPU and resident memory (RSS). Tile size reflects usage within the current filters, background colors distinguish apps, and the labeled tiles show process categories with dots. Hover for usage and sample coverage. “Other low usage items” stays a single tile by default; enable expansion under Settings → General → Resource Map.
   The map is one Canvas with a cached display list: refreshes redraw shapes and labels without rebuilding a view per tile.
   Process tiles are nested by parent–child relationship within each app by default. Click a group header to zoom in, click a process tile for its details, or turn off **Show child processes** to see totals only.
 
