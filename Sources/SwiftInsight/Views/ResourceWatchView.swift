@@ -17,6 +17,7 @@ struct ResourceWatchView: View {
                 Button(L("diagnostics.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(L("watch.caption")).font(.callout).foregroundStyle(.secondary)
+            Text(L("watch.coverage")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Menu(L("watch.add_group")) {
                     if groups.groups.isEmpty { Text(L("watch.no_groups")) }
@@ -98,12 +99,14 @@ struct ResourceWatchView: View {
             if let sample = samples.last {
                 Text(sample.usage.summary).font(.callout).monospacedDigit()
                 HStack(spacing: 18) {
-                    chart("CPU", color: .blue, points: samples.compactMap { sample in
-                        sample.usage.cpu.map { SparkPoint(date: sample.date, value: $0) }
-                    })
-                    chart(L("metric.memory"), color: .purple, points: samples.compactMap { sample in
-                        sample.usage.memory.map { SparkPoint(date: sample.date, value: Double($0)) }
-                    })
+                    chart("CPU", color: .blue, samples: samples) { usage in
+                        guard usage.cpuSampleCount == usage.processCount else { return nil }
+                        return usage.cpu
+                    }
+                    chart(L("metric.memory"), color: .purple, samples: samples) { usage in
+                        guard usage.memorySampleCount == usage.processCount else { return nil }
+                        return usage.memory.map(Double.init)
+                    }
                 }
             } else {
                 Text(L("anomaly.waiting")).foregroundStyle(.secondary)
@@ -111,10 +114,30 @@ struct ResourceWatchView: View {
         }
     }
 
-    private func chart(_ title: String, color: Color, points: [SparkPoint]) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func chart(
+        _ title: String, color: Color, samples: [ResourceWatchStore.Sample],
+        value: (ResourceUsage) -> Double?
+    ) -> some View {
+        var segments: [[SparkPoint]] = []
+        var points: [SparkPoint] = []
+        for sample in samples {
+            if let last = points.last, sample.date.timeIntervalSince(last.date) > 15 {
+                segments.append(points)
+                points = []
+            }
+            if let reading = value(sample.usage) {
+                points.append(SparkPoint(date: sample.date, value: reading))
+            } else if !points.isEmpty {
+                segments.append(points)
+                points = []
+            }
+        }
+        if !points.isEmpty { segments.append(points) }
+        let end = samples.last?.date ?? Date()
+        return VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            SparklineCanvas(series: [SparkSeries(color: color, fillOpacity: 0.15, points: points)])
+            SparklineCanvas(series: segments.map { SparkSeries(color: color, fillOpacity: 0.15, points: $0) },
+                            dateDomain: end.addingTimeInterval(-ResourceWatchStore.historyLength)...end)
                 .frame(height: 46)
                 .padding(5)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))

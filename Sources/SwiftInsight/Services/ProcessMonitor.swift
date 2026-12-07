@@ -1502,6 +1502,7 @@ private enum ProcessSampler {
                 username: username(for: identity.uid, cache: &newUserCache),
                 startTime: identity.startTime,
                 cpuAvailable: localMetrics,
+                hasCPUDelta: false,
                 memoryAvailable: localMetrics,
                 metricsFromHelper: false
             )
@@ -1537,6 +1538,7 @@ private enum ProcessSampler {
                    wall > previous.wall {
                     let elapsedCPU = (process.userTime - previous.userTime) + (process.systemTime - previous.systemTime)
                     process.cpuPercent = elapsedCPU / (wall - previous.wall) * 100
+                    process.hasCPUDelta = true
                 }
                 newPrev[process.pid] = CPUBaseline(
                     userTime: process.userTime, systemTime: process.systemTime, wall: wall, startTime: process.startTime

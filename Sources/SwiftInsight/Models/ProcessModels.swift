@@ -167,6 +167,7 @@ struct MonitoredProcess: Identifiable, Hashable {
     var startTime: Date?
     /// taskinfo 可读时为 true；权限不足时 CPU/内存显示 N/A
     var cpuAvailable: Bool
+    var hasCPUDelta = true
     var memoryAvailable: Bool
     /// 指标是否由 root helper 补全（本地 PROC_PIDTASKINFO 失败后）
     var metricsFromHelper: Bool

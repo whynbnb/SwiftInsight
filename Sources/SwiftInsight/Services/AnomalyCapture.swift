@@ -69,7 +69,8 @@ struct AnomalyCapture: Codable, Identifiable, Sendable {
                 cpu[app.id] = stats
             }
             for app in frame.appsByMemory {
-                guard let value = app.usage.memory else { continue }
+                guard let value = app.usage.memory,
+                      app.usage.memorySampleCount == app.usage.processCount else { continue }
                 var stats = memory[app.id] ?? (app.name, value, value, 0)
                 stats.last = value
                 stats.count += 1

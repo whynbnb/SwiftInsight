@@ -75,17 +75,19 @@ struct ResourceComparisonView: View {
                 }
             }
             let visibleRows = rows.filter { status == nil || $0.status == status }
+            Text(L("compare.coverage")).font(.caption).foregroundStyle(.secondary)
             if visibleRows.isEmpty {
                 ContentUnavailableView(L("compare.no_changes"), systemImage: "equal.circle")
             } else {
                 Table(visibleRows) {
                     TableColumn(L("compare.name"), value: \.name)
                     TableColumn(L("compare.status")) { row in Text(row.status.title) }.width(75)
-                    TableColumn("A") { row in Text(memory(row.before?.usage.memory)).monospacedDigit() }.width(84)
-                    TableColumn("B") { row in Text(memory(row.after?.usage.memory)).monospacedDigit() }.width(84)
+                    TableColumn("A") { row in memoryCell(row.before) }.width(100)
+                    TableColumn("B") { row in memoryCell(row.after) }.width(100)
                     TableColumn(L("compare.memory_delta")) { row in
                         Text(delta(row.memoryDelta)).monospacedDigit()
                             .foregroundStyle((row.memoryDelta ?? 0) > 0 ? Color.orange : Color.primary)
+                            .help(row.memoryDelta == nil ? L("compare.incomplete") : "")
                     }
                     .width(110)
                 }
@@ -96,6 +98,11 @@ struct ResourceComparisonView: View {
     private func memory(_ value: UInt64?) -> String {
         guard let value else { return "—" }
         return ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .memory)
+    }
+
+    private func memoryCell(_ entry: ResourceEntry?) -> some View {
+        let value = entry.map { "\(memory($0.usage.memory)) \($0.usage.coverage($0.usage.memorySampleCount))" } ?? "—"
+        return Text(value).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
     }
 
     private func delta(_ value: Int64?) -> String {

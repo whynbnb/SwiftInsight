@@ -26,10 +26,16 @@ struct ResourceSnapshotDifference: Identifiable {
     }
 
     var memoryDelta: Int64? {
-        let old = before == nil ? 0 : before?.usage.memory
-        let new = after == nil ? 0 : after?.usage.memory
+        let old = comparableMemory(before)
+        let new = comparableMemory(after)
         guard let old, let new else { return nil }
         return Int64(clamping: new) - Int64(clamping: old)
+    }
+
+    private func comparableMemory(_ entry: ResourceEntry?) -> UInt64? {
+        guard let entry else { return 0 }
+        guard entry.usage.memorySampleCount == entry.usage.processCount else { return nil }
+        return entry.usage.memory
     }
 
     static func compare(_ before: [ResourceEntry], _ after: [ResourceEntry]) -> [Self] {
@@ -40,6 +46,7 @@ struct ResourceSnapshotDifference: Identifiable {
         }.filter { difference in
             difference.before?.usage.memory != difference.after?.usage.memory
                 || difference.before?.usage.processCount != difference.after?.usage.processCount
+                || difference.before?.usage.memorySampleCount != difference.after?.usage.memorySampleCount
         }.sorted { lhs, rhs in
             let left = lhs.memoryDelta ?? .min
             let right = rhs.memoryDelta ?? .min

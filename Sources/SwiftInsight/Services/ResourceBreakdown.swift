@@ -4,9 +4,15 @@ struct ResourceUsage: Codable, Equatable, Sendable {
     var cpu: Double?
     var memory: UInt64?
     var processCount = 0
+    // Optional so old captures and snapshots retain their saved totals with unknown coverage.
+    var cpuSampleCount: Int?
+    var memorySampleCount: Int?
 
     mutating func add(_ process: MonitoredProcess) {
-        if process.cpuAvailable { cpu = (cpu ?? 0) + process.cpuPercent }
+        let hasCPU = process.cpuAvailable && process.hasCPUDelta
+        cpuSampleCount = (cpuSampleCount ?? 0) + (hasCPU ? 1 : 0)
+        memorySampleCount = (memorySampleCount ?? 0) + (process.memoryAvailable ? 1 : 0)
+        if hasCPU { cpu = (cpu ?? 0) + process.cpuPercent }
         if process.memoryAvailable { memory = (memory ?? 0) + process.memoryBytes }
         processCount += 1
     }
@@ -14,7 +20,11 @@ struct ResourceUsage: Codable, Equatable, Sendable {
     var summary: String {
         let cpuText = cpu.map { String(format: "%.1f%%", $0) } ?? "—"
         let memoryText = memory.map { ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .memory) } ?? "—"
-        return "CPU \(cpuText) · \(L("metric.memory")) \(memoryText)"
+        return "CPU \(cpuText) \(coverage(cpuSampleCount)) · \(L("metric.memory")) \(memoryText) \(coverage(memorySampleCount))"
+    }
+
+    func coverage(_ measured: Int?) -> String {
+        "(\(measured.map(String.init) ?? "?")/\(processCount))"
     }
 }
 

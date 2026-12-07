@@ -51,7 +51,7 @@ struct ResourceWatchTarget: Codable, Hashable, Identifiable, Sendable {
             }
         }
         let byPID = Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, $0) })
-        let absent = ResourceUsage(cpu: 0, memory: 0)
+        let absent = ResourceUsage(cpu: 0, memory: 0, cpuSampleCount: 0, memorySampleCount: 0)
         var result: [String: ResourceUsage] = [:]
         for target in groupTargets {
             guard let id = UUID(uuidString: target.key) else { continue }
@@ -93,10 +93,11 @@ final class ResourceWatchStore: ObservableObject {
 
         mutating func evaluate(_ rule: ResourceWatchAlert, usage: ResourceUsage, at uptime: TimeInterval) -> [String] {
             var reasons: [String] = []
-            if let threshold = rule.cpuPercent, let value = cpu.crossed(by: usage.cpu, threshold: threshold, duration: rule.seconds, at: uptime) {
+            let cpuValue = usage.cpuSampleCount == usage.processCount ? usage.cpu : nil
+            if let threshold = rule.cpuPercent, let value = cpu.crossed(by: cpuValue, threshold: threshold, duration: rule.seconds, at: uptime) {
                 reasons.append(String(format: "CPU %.1f%%", value))
             }
-            let memoryGiB = usage.memory.map { Double($0) / 1_073_741_824 }
+            let memoryGiB = usage.memorySampleCount == usage.processCount ? usage.memory.map { Double($0) / 1_073_741_824 } : nil
             if let threshold = rule.memoryGiB, let value = memory.crossed(by: memoryGiB, threshold: threshold, duration: rule.seconds, at: uptime) {
                 reasons.append(String(format: "%@ %.2f GiB", L("metric.memory"), value))
             }

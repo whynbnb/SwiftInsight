@@ -139,6 +139,7 @@ struct AnomalyHistoryView: View {
                     Text("\(L("anomaly.memory_growth")) \(app.name) · +\(bytes)")
                 }
                 Text(L("anomaly.summary_coverage")).font(.caption).foregroundStyle(.secondary)
+                Text(L("compare.coverage")).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
