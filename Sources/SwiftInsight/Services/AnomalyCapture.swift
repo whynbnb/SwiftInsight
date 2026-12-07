@@ -193,14 +193,18 @@ final class AnomalyCaptureStore: ObservableObject {
         storageFailed = false
     }
 
-    func save(_ capture: AnomalyCapture) {
-        load()
+    func publish(_ capture: AnomalyCapture) {
         if let index = captures.firstIndex(where: { $0.id == capture.id }) {
             captures[index] = capture
         } else {
             captures.insert(capture, at: 0)
             if captures.count > 30 { captures.removeLast(captures.count - 30) }
         }
+    }
+
+    func save(_ capture: AnomalyCapture) {
+        load()
+        publish(capture)
         // 保留会话内的新记录，但不要用它覆盖无法读取的旧历史。
         guard loaded else { return }
         let entries = captures

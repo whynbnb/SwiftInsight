@@ -155,6 +155,7 @@ final class ProcessMonitor: ObservableObject {
     private var activeAnomaly: AnomalyCapture?
     private var anomalyTimer: Timer?
     private var lastAnomalySample: TimeInterval?
+    private var lastAnomalyCheckpoint: TimeInterval?
     private var anomalyPreference: AnyCancellable?
     private var groupStoreCancellable: AnyCancellable?
     private var savedRulesCancellable: AnyCancellable?
@@ -842,7 +843,7 @@ final class ProcessMonitor: ObservableObject {
     private func observeAnomaly(_ snapshot: ProcessSampler.Snapshot) -> Bool {
         guard AppPreferences.shared.anomalyCaptureEnabled else { return false }
         anomalyLeadUp.record(timestamp: snapshot.timestamp, uptime: snapshot.uptime, metrics: snapshot.systemMetrics)
-        if let end = anomalyDetector.captureUntil, snapshot.uptime >= end { finishAnomaly() }
+        if activeAnomaly != nil, let end = anomalyDetector.captureUntil, snapshot.uptime >= end { finishAnomaly() }
         let triggers = anomalyDetector.observe(snapshot.systemMetrics, at: snapshot.uptime)
         guard !triggers.isEmpty else { return false }
 
@@ -863,7 +864,8 @@ final class ProcessMonitor: ObservableObject {
         guard activeAnomaly != nil, isRunning, AppPreferences.shared.anomalyCaptureEnabled else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if let end = anomalyDetector.captureUntil, now >= end {
-            finishAnomaly()
+            // Allow the sample already started inside the capture window to finish.
+            if !isSampling { finishAnomaly() }
             return
         }
         guard shouldSampleAnomaly(at: now) else { return }
@@ -888,6 +890,7 @@ final class ProcessMonitor: ObservableObject {
         if let capture = activeAnomaly { anomalies.save(capture) }
         activeAnomaly = nil
         lastAnomalySample = nil
+        lastAnomalyCheckpoint = nil
         clearBackgroundProcessCachesIfIdle()
     }
 
@@ -1089,11 +1092,17 @@ final class ProcessMonitor: ObservableObject {
                     self.lastWatchSample = snapshot.uptime
                     self.watches.record(watchValues, at: snapshot.timestamp, uptime: snapshot.uptime)
                 }
-                if let captureID, self.activeAnomaly?.id == captureID, let frame,
+                if let captureID, var capture = self.activeAnomaly, capture.id == captureID, let frame,
                    AppPreferences.shared.anomalyCaptureEnabled {
                     self.lastAnomalySample = snapshot.uptime
-                    self.activeAnomaly?.frames.append(frame)
-                    if let capture = self.activeAnomaly, capture.frames.count == 1 { self.anomalies.save(capture) }
+                    capture.frames.append(frame)
+                    self.activeAnomaly = capture
+                    if snapshot.uptime - (self.lastAnomalyCheckpoint ?? -.infinity) >= 6 {
+                        self.anomalies.save(capture)
+                        self.lastAnomalyCheckpoint = snapshot.uptime
+                    } else {
+                        self.anomalies.publish(capture)
+                    }
                 }
                 triggered = self.observeAnomaly(snapshot)
                 let iconChanged = self.updateMenuBarIcon(from: snapshot.systemMetrics)
