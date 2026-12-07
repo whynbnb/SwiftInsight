@@ -28,7 +28,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 | **Processes** | Live CPU / memory / threads / user / PID / path / Bundle ID · click headers to sort |
 | **Classification** | Apple System · Apple Apps · Third-Party |
 | **Filters** | Category · **custom groups** (dynamic condition tree / static apps) · scope · search |
-| **Views** | Flat list · grouped tree · **by-app** · parent/child tree |
+| **Views** | Flat list · grouped tree · **by-app** · parent/child tree · **CPU / memory resource map** |
 | **System strip** | CPU (cores, E/P), memory (app/wired/compressed), pressure, swap, net, disk, load |
 | **Top consumers** | Compact tabs: third-party CPU / memory, Apple system, Apple apps |
 | **Detail panel** | Right side (default) or bottom · closable · position remembered |
@@ -75,6 +75,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - **Grouped** — aggregate multi-process apps into expandable groups  
 - **By App** — group by the outermost `.app` bundle, merging nested helper apps (e.g. Edge helpers) and ignoring the foreground/background scope filter  
 - **Parent** — real PPID tree; detached processes of the same app (e.g. crashpad handlers) are attached to the app's main process
+- **Resource Map** — choose it under View and switch between CPU and resident memory (RSS). Tile size reflects usage within the current filters, and color shows the process category. Hover for usage and sample coverage, or click to open details for the representative process.
 
 ### System overview
 - **CPU** — user/system, per-core rings (efficiency / performance colors), adaptive multi-row or bar layout for high core counts  

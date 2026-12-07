@@ -213,7 +213,7 @@ final class AppPreferences: ObservableObject {
         menuBarTopCount = Self.clampedTopCount(storedTop)
 
         if let raw = UserDefaults.standard.string(forKey: Self.menuBarDisplayModeKey),
-           let mode = ListDisplayMode(rawValue: raw) {
+           let mode = ListDisplayMode(rawValue: raw), mode != .resourceMap {
             menuBarDisplayMode = mode
         } else {
             menuBarDisplayMode = .flat
@@ -304,6 +304,21 @@ enum L10n {
         "mode.tree": "聚合",
         "mode.application": "按应用",
         "mode.parentTree": "父子",
+        "mode.resourceMap": "资源地图",
+        "map.metric": "地图指标",
+        "map.cpu_caption": "按 CPU 占用分配面积",
+        "map.memory_caption": "按驻留内存分配面积",
+        "map.cpu_help": "色块面积按筛选结果中已采样的 CPU 占用分配。100% 代表占满一个逻辑核心。",
+        "map.memory_help": "色块面积按筛选结果中已采样的进程驻留内存（RSS）分配。共享内存可能重复计入。",
+        "map.coverage": "%d/%d 已采样",
+        "map.coverage_help": "当前指标可用的进程数／筛选结果中的进程数。未采样进程不计入面积。",
+        "map.entries": "%d 个资源组",
+        "map.other": "其他低占用项",
+        "map.open_process": "点击查看 %@（PID %d）",
+        "map.waiting": "正在生成资源地图…",
+        "map.no_matches": "没有符合筛选条件的进程",
+        "map.unavailable": "暂无可用采样",
+        "map.zero": "当前没有测得资源占用",
         "sort.cpu": "CPU",
         "sort.memory": "内存",
         "sort.name": "名称",
@@ -782,6 +797,21 @@ enum L10n {
         "mode.tree": "Grouped",
         "mode.application": "By App",
         "mode.parentTree": "Parent",
+        "mode.resourceMap": "Resource Map",
+        "map.metric": "Map metric",
+        "map.cpu_caption": "Area by CPU usage",
+        "map.memory_caption": "Area by resident memory",
+        "map.cpu_help": "Tile area represents sampled CPU usage within the current filters. 100% means one logical core is fully in use.",
+        "map.memory_help": "Tile area represents sampled resident memory (RSS) within the current filters. Shared memory may be counted more than once.",
+        "map.coverage": "%d/%d sampled",
+        "map.coverage_help": "Processes with a reading for this metric / processes in the current filters. Unsampled processes do not contribute to tile area.",
+        "map.entries": "Resource groups: %d",
+        "map.other": "Other low-usage items",
+        "map.open_process": "Click to view %@ (PID %d)",
+        "map.waiting": "Building the resource map…",
+        "map.no_matches": "No matching processes",
+        "map.unavailable": "No readings available yet",
+        "map.zero": "No resource usage measured",
         "sort.cpu": "CPU",
         "sort.memory": "Memory",
         "sort.name": "Name",

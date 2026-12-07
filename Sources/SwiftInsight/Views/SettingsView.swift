@@ -428,7 +428,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
 
                 Picker(L("settings.menubar.top_mode"), selection: $prefs.menuBarDisplayMode) {
-                    ForEach(ListDisplayMode.allCases) { mode in
+                    ForEach(ListDisplayMode.tableModes) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }

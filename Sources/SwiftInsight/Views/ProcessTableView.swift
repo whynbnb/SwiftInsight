@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// AppKit NSTableView 封装：系统级条纹、流畅滚动；支持聚合树缩进与展开
+/// 主窗口进程区：共用视图及筛选控件，切换表格或资源地图。
 struct ProcessTableView: View {
     @EnvironmentObject private var monitor: ProcessMonitor
     @EnvironmentObject private var groupStore: ProcessGroupStore
@@ -11,71 +11,101 @@ struct ProcessTableView: View {
     var body: some View {
         VStack(spacing: 0) {
             sortHeader
-            ProcessNSTable(
-                rows: monitor.displayRows,
-                selectedPID: $selectedPID,
-                scrollToPID: $scrollToPID,
-                sortColumn: monitor.sortColumn,
-                sortAscending: monitor.sortAscending,
-                groups: groupStore.groups,
-                isProcessAlive: { pid in monitor.processes.contains { $0.pid == pid } },
-                onSort: { monitor.toggleSort($0) },
-                onTerminate: { process, force in
-                    monitor.terminate(process, force: force)
-                },
-                onFilterCategory: { category in
-                    monitor.selectCategory(category)
-                },
-                onAddToGroup: { pid, groupID in
-                    guard let process = monitor.processes.first(where: { $0.pid == pid }) else { return }
-                    groupStore.addProcess(process, to: groupID)
-                    monitor.selectGroup(groupID)
-                },
-                onCreateGroupWithProcess: { pid in
-                    guard let process = monitor.processes.first(where: { $0.pid == pid }) else { return }
-                    let group = ProcessFilterGroup(
-                        name: ProcessAggregator.familyName(process.name),
-                        symbolName: ProcessFilterGroup.symbolChoices[0],
-                        isDynamic: true,
-                        condition: GroupConditionNode(
-                            children: [GroupConditionNode(rule: ProcessGroupMatcher.rule(for: process))]
-                        )
-                    )
-                    let id = groupStore.add(group)
-                    monitor.selectGroup(id)
-                },
-                onToggleExpand: { key in
-                    monitor.toggleExpanded(key)
-                }
-            )
+            if monitor.displayMode == .resourceMap {
+                resourceMap
+            } else {
+                table
+            }
         }
     }
 
-    private var sortHeader: some View {
-        HStack(spacing: 12) {
-            Text(L("toolbar.view"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
+    private var resourceMap: some View {
+        ResourceMapView(map: monitor.resourceMap, metric: $monitor.resourceMapMetric, selectedPID: selectedPID) { process in
+            guard monitor.processes.contains(where: {
+                $0.pid == process.pid && $0.startTime == process.startTime && $0.path == process.path
+            }) else { return }
+            selectedPID = process.pid
+        }
+        .onChange(of: selectedPID.map(isProcessAlive), initial: true) { _, alive in
+            if alive == false { selectedPID = nil }
+        }
+    }
 
-            Picker(L("toolbar.view"), selection: $monitor.displayMode) {
-                ForEach(ListDisplayMode.allCases) { mode in
-                    Text(mode.displayName)
-                        .lineLimit(1)
-                        .tag(mode)
-                }
+    private func isProcessAlive(_ pid: Int32) -> Bool {
+        monitor.processes.contains { $0.pid == pid }
+    }
+
+    private var table: some View {
+        ProcessNSTable(
+            rows: monitor.displayRows,
+            selectedPID: $selectedPID,
+            scrollToPID: $scrollToPID,
+            sortColumn: monitor.sortColumn,
+            sortAscending: monitor.sortAscending,
+            groups: groupStore.groups,
+            isProcessAlive: isProcessAlive,
+            onSort: { monitor.toggleSort($0) },
+            onTerminate: { process, force in
+                monitor.terminate(process, force: force)
+            },
+            onFilterCategory: { category in
+                monitor.selectCategory(category)
+            },
+            onAddToGroup: { pid, groupID in
+                guard let process = monitor.processes.first(where: { $0.pid == pid }) else { return }
+                groupStore.addProcess(process, to: groupID)
+                monitor.selectGroup(groupID)
+            },
+            onCreateGroupWithProcess: { pid in
+                guard let process = monitor.processes.first(where: { $0.pid == pid }) else { return }
+                let group = ProcessFilterGroup(
+                    name: ProcessAggregator.familyName(process.name),
+                    symbolName: ProcessFilterGroup.symbolChoices[0],
+                    isDynamic: true,
+                    condition: GroupConditionNode(
+                        children: [GroupConditionNode(rule: ProcessGroupMatcher.rule(for: process))]
+                    )
+                )
+                let id = groupStore.add(group)
+                monitor.selectGroup(id)
+            },
+            onToggleExpand: { key in
+                monitor.toggleExpanded(key)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            // 固定为内容宽度：窗口变窄时不再压缩导致文字竖排
-            .fixedSize()
+        )
+    }
+
+    private var sortHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            header(compact: false)
+            header(compact: true)
+        }
+        // 固定高度，避免每次刷新时表头高度抖动导致整体闪烁
+        .frame(height: 34)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+    }
+
+    private func header(compact: Bool) -> some View {
+        HStack(spacing: 12) {
+            if compact {
+                modePicker.pickerStyle(.menu).labelsHidden().fixedSize()
+            } else {
+                Text(L("toolbar.view"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                modePicker.pickerStyle(.segmented).labelsHidden().fixedSize()
+            }
 
             Divider().frame(height: 16)
 
-            Text(L("sidebar.filter"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize()
+            if !compact {
+                Text(L("sidebar.filter"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
 
             ScopeFilterControl()
 
@@ -87,18 +117,23 @@ struct ProcessTableView: View {
 
             Spacer(minLength: 8)
 
-            Text(countLabel)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-                .frame(minWidth: 96, alignment: .trailing)
+            if monitor.displayMode != .resourceMap {
+                Text(countLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
-        // 固定高度，避免每次刷新时表头高度抖动导致整体闪烁
-        .frame(height: 34)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+    }
+
+    private var modePicker: some View {
+        Picker(L("toolbar.view"), selection: $monitor.displayMode) {
+            ForEach(ListDisplayMode.allCases) { mode in
+                Text(mode.displayName).tag(mode)
+            }
+        }
     }
 
     private var countLabel: String {

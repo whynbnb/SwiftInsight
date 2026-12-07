@@ -815,7 +815,7 @@ struct CategoryBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle()
-                .fill(tagColor)
+                .fill(category.tint)
                 .frame(width: 5, height: 5)
             Text(category.shortName)
                 .font(.system(size: 10, weight: .medium))
@@ -823,9 +823,11 @@ struct CategoryBadge: View {
         }
         .accessibilityLabel(category.displayName)
     }
+}
 
-    private var tagColor: Color {
-        switch category {
+extension ProcessCategory {
+    var tint: Color {
+        switch self {
         case .appleSystem: return Color(red: 0.35, green: 0.55, blue: 0.95)
         case .appleApp:    return Color(red: 0.25, green: 0.72, blue: 0.78)
         case .thirdParty:  return Color(red: 0.92, green: 0.55, blue: 0.28)

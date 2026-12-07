@@ -27,6 +27,7 @@
 		7427A4EA6A235A0AA710B193 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 975C60F74A8007EAA57255C0 /* Assets.xcassets */; };
 		7E99347669FEC807DA24B8F9 /* MenuBarIconRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D4EC5D3D734F6F239B4AEC6 /* MenuBarIconRenderer.swift */; };
 		80215845DD5390AA7041CF67 /* MetricsHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E1B36FD7551E1B95FD8D86A /* MetricsHistoryStore.swift */; };
+		82D92B5DD06C56540EFE8E73 /* ResourceMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E908F31B5F9225D0DF59C1E8 /* ResourceMapView.swift */; };
 		8DCB595E555B26F7C7AE0440 /* SwiftInsightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85304F9E81CF35C5A869C09 /* SwiftInsightApp.swift */; };
 		93923CC820EAC8E0E20AC38F /* MainWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475E633294CA8C1F81C76198 /* MainWindowCoordinator.swift */; };
 		94F76B2F13DC9F7FB8C87B38 /* MenuBarModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6BEFE8837ECA5AD541C4127 /* MenuBarModels.swift */; };
@@ -35,6 +36,7 @@
 		BBBF152B0EAFB545077969A8 /* ResourceBreakdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */; };
 		BC4807B048A428B8066EC0B7 /* ResourceWatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD5C088DB603FCA8772743C /* ResourceWatchStore.swift */; };
 		BD1D2027D7A5D5EF52DCFCF3 /* ProcessGroupModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC12B4B2251A1EBA5A788A18 /* ProcessGroupModels.swift */; };
+		C1A97E0C13B86B1742F9E36A /* ResourceMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C6E81B334B807A00ADACDA3 /* ResourceMap.swift */; };
 		C22C049E564A21238F4A739D /* HelperInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D92568121F5702A494E93B7 /* HelperInstaller.swift */; };
 		C4366C19F7C97A379BDE9F4D /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */; };
 		C4963F9689C39F50AF38FABE /* ProcessTreeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67FBBF03CF060A1386E3D38A /* ProcessTreeModels.swift */; };
@@ -79,6 +81,7 @@
 		3E1B36FD7551E1B95FD8D86A /* MetricsHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsHistoryStore.swift; sourceTree = "<group>"; };
 		4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceBreakdown.swift; sourceTree = "<group>"; };
 		475E633294CA8C1F81C76198 /* MainWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowCoordinator.swift; sourceTree = "<group>"; };
+		4C6E81B334B807A00ADACDA3 /* ResourceMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceMap.swift; sourceTree = "<group>"; };
 		4F9E2E3F65B039CD24782C0A /* HelperMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperMain.swift; sourceTree = "<group>"; };
 		53837D20AE7C654685562867 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSession.swift; sourceTree = "<group>"; };
 		5553901F373FB876B82E59A3 /* ResourceWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceWatchView.swift; sourceTree = "<group>"; };
@@ -110,6 +113,7 @@
 		DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltinRuleCatalog.swift; sourceTree = "<group>"; };
 		E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		E85304F9E81CF35C5A869C09 /* SwiftInsightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftInsightApp.swift; sourceTree = "<group>"; };
+		E908F31B5F9225D0DF59C1E8 /* ResourceMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceMapView.swift; sourceTree = "<group>"; };
 		E9CCA1D5FAE413ECA01D99DE /* ResourceSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceSnapshotStore.swift; sourceTree = "<group>"; };
 		F294920FB9C0E8666D593522 /* ControlKeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlKeyMonitor.swift; sourceTree = "<group>"; };
 		F33F4B0453373F59E272181C /* MainWindowAccessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowAccessor.swift; sourceTree = "<group>"; };
@@ -148,6 +152,7 @@
 				CC12B4B2251A1EBA5A788A18 /* ProcessGroupModels.swift */,
 				5930E3065D3BE72D63FC1C49 /* ProcessModels.swift */,
 				67FBBF03CF060A1386E3D38A /* ProcessTreeModels.swift */,
+				4C6E81B334B807A00ADACDA3 /* ResourceMap.swift */,
 				56BA1B78D4F4F52583001E53 /* SystemMetricsModels.swift */,
 			);
 			path = Models;
@@ -255,6 +260,7 @@
 				87498E0FF669121EBEC4EFB0 /* MenuBarCompactView.swift */,
 				84F5067E32F8A639C3847E0C /* ProcessTableView.swift */,
 				AB211C557DD1C6CAC05CA621 /* ResourceComparisonView.swift */,
+				E908F31B5F9225D0DF59C1E8 /* ResourceMapView.swift */,
 				5553901F373FB876B82E59A3 /* ResourceWatchView.swift */,
 				FC71ACF22310115BAC6B19AA /* SettingsView.swift */,
 				BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */,
@@ -423,6 +429,8 @@
 				C4963F9689C39F50AF38FABE /* ProcessTreeModels.swift in Sources */,
 				BBBF152B0EAFB545077969A8 /* ResourceBreakdown.swift in Sources */,
 				DDF013E52A25AD3D5939B4EE /* ResourceComparisonView.swift in Sources */,
+				C1A97E0C13B86B1742F9E36A /* ResourceMap.swift in Sources */,
+				82D92B5DD06C56540EFE8E73 /* ResourceMapView.swift in Sources */,
 				36BC247C4337C78B3613509E /* ResourceSnapshotStore.swift in Sources */,
 				BC4807B048A428B8066EC0B7 /* ResourceWatchStore.swift in Sources */,
 				D9906EA4B86E8120E86E1103 /* ResourceWatchView.swift in Sources */,

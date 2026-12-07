@@ -9,6 +9,7 @@ final class ProcessMonitor: ObservableObject {
     @Published private(set) var processes: [MonitoredProcess] = []
     /// 树形/列表统一展示行
     @Published private(set) var displayRows: [ProcessDisplayRow] = []
+    @Published private(set) var resourceMap: ResourceMap?
     @Published private(set) var locatedPID: Int32?
     @Published var locateFailed = false
     private var processToLocate: MonitoredProcess?
@@ -94,6 +95,9 @@ final class ProcessMonitor: ObservableObject {
     @Published var displayMode: ListDisplayMode = .tree {
         didSet { persistViewState(); recomputeDisplayed() }
     }
+    @Published var resourceMapMetric: ResourceMapMetric = .cpu {
+        didSet { persistViewState(); recomputeDisplayed() }
+    }
     /// 历史窗口
     @Published var historyWindow: HistoryWindow = .twoMinutes {
         didSet { publishHistory() }
@@ -167,6 +171,7 @@ final class ProcessMonitor: ObservableObject {
     private static let viewCategoryKey = "viewCategoryFilter"
     private static let viewScopeKey = "viewProcessScope"
     private static let viewModeKey = "viewDisplayMode"
+    private static let viewMapMetricKey = "viewResourceMapMetric"
     private static let viewSortKey = "viewSortColumn"
     private static let viewSortAscendingKey = "viewSortAscending"
     private static let viewGroupKey = "viewGroupFilter"
@@ -345,6 +350,7 @@ final class ProcessMonitor: ObservableObject {
         d.set(categoryFilter?.rawValue, forKey: Self.viewCategoryKey)
         d.set(processScope.rawValue, forKey: Self.viewScopeKey)
         d.set(displayMode.rawValue, forKey: Self.viewModeKey)
+        d.set(resourceMapMetric.rawValue, forKey: Self.viewMapMetricKey)
         d.set(sortColumn.rawValue, forKey: Self.viewSortKey)
         d.set(sortAscending, forKey: Self.viewSortAscendingKey)
         d.set(groupFilterID?.uuidString, forKey: Self.viewGroupKey)
@@ -357,6 +363,7 @@ final class ProcessMonitor: ObservableObject {
         let catRaw = d.string(forKey: Self.viewCategoryKey)
         let scopeRaw = d.string(forKey: Self.viewScopeKey)
         let modeRaw = d.string(forKey: Self.viewModeKey)
+        let mapMetricRaw = d.string(forKey: Self.viewMapMetricKey)
         let sortRaw = d.string(forKey: Self.viewSortKey)
         let hasAscending = d.object(forKey: Self.viewSortAscendingKey) != nil
         let ascending = d.bool(forKey: Self.viewSortAscendingKey)
@@ -372,6 +379,9 @@ final class ProcessMonitor: ObservableObject {
         }
         if let modeRaw, let mode = ListDisplayMode(rawValue: modeRaw) {
             displayMode = mode
+        }
+        if let mapMetricRaw, let metric = ResourceMapMetric(rawValue: mapMetricRaw) {
+            resourceMapMetric = metric
         }
         if let sortRaw, let column = SortColumn(rawValue: sortRaw) {
             sortColumn = column
@@ -487,6 +497,7 @@ final class ProcessMonitor: ObservableObject {
         locateFailed = false
         if !processes.isEmpty { processes = [] }
         if !displayRows.isEmpty { displayRows = [] }
+        if resourceMap != nil { resourceMap = nil }
         if !rankings.thirdPartyByCPU.isEmpty
             || !rankings.thirdPartyByMemory.isEmpty
             || !rankings.appleSystemByCPU.isEmpty
@@ -625,9 +636,15 @@ final class ProcessMonitor: ObservableObject {
         let filterText: String
         let memberPIDs: Set<Int32>?
         let mode: ListDisplayMode
+        let mapMetric: ResourceMapMetric
         let sortColumn: SortColumn
         let sortAscending: Bool
         let expandedGroups: Set<String>
+    }
+
+    private enum DisplayResult: Sendable {
+        case table([ProcessDisplayRow])
+        case map(ResourceMap)
     }
 
     private func startDisplayRecompute() {
@@ -644,12 +661,13 @@ final class ProcessMonitor: ObservableObject {
             filterText: filterText,
             memberPIDs: group.map { memberPIDs(in: $0.id) },
             mode: displayMode,
+            mapMetric: resourceMapMetric,
             sortColumn: sortColumn,
             sortAscending: sortAscending,
             expandedGroups: expandedGroups
         )
         displayQueue.async { [weak self] in
-            let rows = autoreleasepool { Self.buildDisplayRows(for: request) }
+            let result = autoreleasepool { Self.buildDisplay(for: request) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 if self.displayGeneration != generation {
@@ -657,7 +675,14 @@ final class ProcessMonitor: ObservableObject {
                     return
                 }
                 self.isDisplayRecomputePending = false
-                self.displayRows = rows
+                switch result {
+                case .table(let rows):
+                    if self.resourceMap != nil { self.resourceMap = nil }
+                    self.displayRows = rows
+                case .map(let map):
+                    if !self.displayRows.isEmpty { self.displayRows = [] }
+                    self.resourceMap = map
+                }
                 if let pid = self.pendingLocatedPID {
                     self.pendingLocatedPID = nil
                     self.locatedPID = pid
@@ -666,10 +691,10 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    private nonisolated static func buildDisplayRows(for request: DisplayRequest) -> [ProcessDisplayRow] {
+    private nonisolated static func buildDisplay(for request: DisplayRequest) -> DisplayResult {
         // 按应用聚合时忽略前后台范围筛选，避免同应用的 helper 被拆散
-        let outermostApp = request.mode == .application
-        let effectiveScope: ProcessScope = outermostApp ? .all : request.processScope
+        let outermostApp = request.mode == .application || request.mode == .resourceMap
+        let effectiveScope: ProcessScope = request.mode == .application ? .all : request.processScope
         var filtered = filterProcesses(
             processes: request.processes,
             categoryFilter: request.categoryFilter,
@@ -685,7 +710,7 @@ final class ProcessMonitor: ObservableObject {
         switch request.mode {
         case .flat:
             let sorted = sortProcesses(filtered, column: request.sortColumn, ascending: request.sortAscending)
-            return sorted.map { p in
+            return .table(sorted.map { p in
                 let key = "pid:\(p.pid)"
                 return ProcessDisplayRow(
                     id: key,
@@ -697,24 +722,26 @@ final class ProcessMonitor: ObservableObject {
                     isGroupRoot: false,
                     groupKey: key
                 )
-            }
+            })
         case .tree, .application:
             let forest = ProcessAggregator.buildForest(from: filtered, outermostApp: outermostApp)
-            return ProcessAggregator.flatten(
+            return .table(ProcessAggregator.flatten(
                 forest,
                 expanded: request.expandedGroups,
                 sortColumn: request.sortColumn,
                 sortAscending: request.sortAscending
-            )
+            ))
         case .parentTree:
             let forest = ProcessParentTree.buildForest(from: filtered)
-            return ProcessParentTree.flatten(
+            return .table(ProcessParentTree.flatten(
                 forest,
                 expanded: request.expandedGroups,
                 sortColumn: request.sortColumn,
                 sortAscending: request.sortAscending,
                 rollupWhenCollapsed: false
-            )
+            ))
+        case .resourceMap:
+            return .map(ResourceMap(metric: request.mapMetric, processes: filtered))
         }
     }
 
@@ -1335,7 +1362,7 @@ final class ProcessMonitor: ObservableObject {
     ) -> (cpu: [ProcessRankingItem], memory: [ProcessRankingItem]) {
         let candidates: [MonitoredProcess]
         switch mode {
-        case .flat:
+        case .flat, .resourceMap:
             candidates = processes
         case .tree:
             candidates = ProcessAggregator.buildForest(from: processes).map(\.aggregatedProcess)

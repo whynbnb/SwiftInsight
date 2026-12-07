@@ -27,6 +27,9 @@ enum ListDisplayMode: String, CaseIterable, Identifiable {
     /// 按应用合并：忽略前后台筛选，嵌套 App（如 Edge Helper）归入最外层应用
     case application
     case parentTree
+    case resourceMap
+
+    static let tableModes = allCases.filter { $0 != .resourceMap }
 
     var id: String { rawValue }
 
@@ -36,6 +39,7 @@ enum ListDisplayMode: String, CaseIterable, Identifiable {
         case .tree: return L("mode.tree")
         case .application: return L("mode.application")
         case .parentTree: return L("mode.parentTree")
+        case .resourceMap: return L("mode.resourceMap")
         }
     }
 }
