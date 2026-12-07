@@ -32,21 +32,29 @@ enum SystemMetricsCollector {
     }
 
     static func sample(mode: SampleMode) -> SystemMetrics {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+
         var metrics = SystemMetrics()
         metrics.processorCount = ProcessInfo.processInfo.activeProcessorCount
         metrics.physicalMemory = ProcessInfo.processInfo.physicalMemory
         metrics.thermalState = ProcessInfo.processInfo.thermalState.rawValue
 
-        fillCPU(&metrics)
-        fillMemory(&metrics)
+        fillCPU(&metrics, host: host)
+        if let vmStats = readVMStatistics(host: host) {
+            let pageSize = UInt64(getpagesize())
+            fillMemory(&metrics, vmStats: vmStats, pageSize: pageSize)
+            if mode == .full {
+                fillDisk(&metrics, vmStats: vmStats, pageSize: pageSize)
+            }
+        }
 
         if mode == .full {
             fillCoreTopology(&metrics)
-            fillPerCoreCPU(&metrics)
+            fillPerCoreCPU(&metrics, host: host)
             fillSwap(&metrics)
             fillLoad(&metrics)
             fillNetwork(&metrics)
-            fillDisk(&metrics)
             fillPublicFrequency(&metrics)
         }
         return metrics
@@ -82,12 +90,12 @@ enum SystemMetricsCollector {
 
     // MARK: - CPU（差分；首帧不显示 100%）
 
-    private static func fillCPU(_ metrics: inout SystemMetrics) {
+    private static func fillCPU(_ metrics: inout SystemMetrics, host: host_t) {
         var size = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
         var cpuInfo = host_cpu_load_info()
         let result = withUnsafeMutablePointer(to: &cpuInfo) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &size)
+                host_statistics(host, HOST_CPU_LOAD_INFO, $0, &size)
             }
         }
         guard result == KERN_SUCCESS else {
@@ -139,12 +147,12 @@ enum SystemMetricsCollector {
 
     // MARK: - Per-core CPU
 
-    private static func fillPerCoreCPU(_ metrics: inout SystemMetrics) {
+    private static func fillPerCoreCPU(_ metrics: inout SystemMetrics, host: host_t) {
         var cpuCount: natural_t = 0
         var infoArray: processor_info_array_t?
         var infoCount: mach_msg_type_number_t = 0
         let kr = host_processor_info(
-            mach_host_self(),
+            host,
             PROCESSOR_CPU_LOAD_INFO,
             &cpuCount,
             &infoArray,
@@ -223,30 +231,29 @@ enum SystemMetricsCollector {
 
     // MARK: - Memory（对齐活动监视器常用口径）
 
-    private static func fillMemory(_ metrics: inout SystemMetrics) {
+    private static func readVMStatistics(host: host_t) -> vm_statistics64? {
         var size = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         var vmStat = vm_statistics64()
         let result = withUnsafeMutablePointer(to: &vmStat) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &size)
+                host_statistics64(host, HOST_VM_INFO64, $0, &size)
             }
         }
-        guard result == KERN_SUCCESS else { return }
+        return result == KERN_SUCCESS ? vmStat : nil
+    }
 
-        var pageSize: vm_size_t = 0
-        host_page_size(mach_host_self(), &pageSize)
-        let ps = UInt64(pageSize)
+    private static func fillMemory(_ metrics: inout SystemMetrics, vmStats: vm_statistics64, pageSize: UInt64) {
         let phys = metrics.physicalMemory
 
-        let free = UInt64(vmStat.free_count) * ps
-        let active = UInt64(vmStat.active_count) * ps
-        let inactive = UInt64(vmStat.inactive_count) * ps
-        let wired = UInt64(vmStat.wire_count) * ps
-        let compressed = UInt64(vmStat.compressor_page_count) * ps
-        let speculative = UInt64(vmStat.speculative_count) * ps
-        let purgeable = UInt64(vmStat.purgeable_count) * ps
-        let external = UInt64(vmStat.external_page_count) * ps
-        let internalPages = UInt64(vmStat.internal_page_count) * ps
+        let free = UInt64(vmStats.free_count) * pageSize
+        let active = UInt64(vmStats.active_count) * pageSize
+        let inactive = UInt64(vmStats.inactive_count) * pageSize
+        let wired = UInt64(vmStats.wire_count) * pageSize
+        let compressed = UInt64(vmStats.compressor_page_count) * pageSize
+        let speculative = UInt64(vmStats.speculative_count) * pageSize
+        let purgeable = UInt64(vmStats.purgeable_count) * pageSize
+        let external = UInt64(vmStats.external_page_count) * pageSize
+        let internalPages = UInt64(vmStats.internal_page_count) * pageSize
 
         let appMemory: UInt64
         if internalPages >= purgeable {
@@ -369,21 +376,9 @@ enum SystemMetricsCollector {
 
     // MARK: - Disk（用 pageins/pageouts 近似换页压力，非真实磁盘吞吐）
 
-    private static func fillDisk(_ metrics: inout SystemMetrics) {
-        var size = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
-        var vmStat = vm_statistics64()
-        let result = withUnsafeMutablePointer(to: &vmStat) { ptr in
-            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &size)
-            }
-        }
-        guard result == KERN_SUCCESS else { return }
-
-        var pageSize: vm_size_t = 0
-        host_page_size(mach_host_self(), &pageSize)
-        let ps = UInt64(pageSize)
-        let read = UInt64(vmStat.pageins) * ps
-        let write = UInt64(vmStat.pageouts) * ps
+    private static func fillDisk(_ metrics: inout SystemMetrics, vmStats: vm_statistics64, pageSize: UInt64) {
+        let read = UInt64(vmStats.pageins) * pageSize
+        let write = UInt64(vmStats.pageouts) * pageSize
         let now = ProcessInfo.processInfo.systemUptime
 
         if let prev = previousDisk {
