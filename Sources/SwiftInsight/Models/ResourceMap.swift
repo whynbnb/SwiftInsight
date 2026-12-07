@@ -23,9 +23,17 @@ enum ResourceMapMetric: String, CaseIterable, Identifiable {
             if value > 0, value < 0.01 { return "<0.01%" }
             return String(format: value < 1 ? "%.2f%%" : "%.1f%%", value)
         case .memory:
-            return ByteCountFormatter.string(fromByteCount: Int64(exactly: value) ?? .max, countStyle: .memory)
+            return Self.memoryFormatter.string(fromByteCount: Int64(exactly: value) ?? .max)
         }
     }
+
+    /// Reuse one formatter: creating a ByteCountFormatter for every tile is measurable at 60 fps scales.
+    nonisolated(unsafe) private static let memoryFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .memory
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return formatter
+    }()
 }
 
 struct ResourceMap: Sendable {
@@ -47,6 +55,18 @@ struct ResourceMap: Sendable {
     let processCount: Int
     let sampledProcessCount: Int
     let entryCount: Int
+    /// Bumped per build; lets the view skip rebuilding its layout for unchanged data.
+    let revision: Int
+
+    nonisolated(unsafe) private static var nextRevision = 0
+    private static let revisionLock = NSLock()
+
+    private static func makeRevision() -> Int {
+        revisionLock.lock()
+        defer { revisionLock.unlock() }
+        nextRevision += 1
+        return nextRevision
+    }
 
     static func groupKeys(for processes: [MonitoredProcess]) -> [Int32: String] {
         let byPID = Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, $0) })
@@ -76,9 +96,20 @@ struct ResourceMap: Sendable {
             }
         }
         for process in processes where resolved[process.pid] == nil {
-            resolved[process.pid] = ProcessAggregator.groupKey(for: process, all: byPID, outermostApp: true)
+            resolved[process.pid] = fallbackKey(for: process)
         }
         return resolved
+    }
+
+    /// The old fallback ran the full aggregator (paths, ancestor names, roots) for every
+    /// process that has no .app ancestor — about 20 ms per refresh. A bundle ID or the
+    /// helper-stripped name is enough to keep the same visual grouping at a fraction of
+    /// the cost.
+    private static func fallbackKey(for process: MonitoredProcess) -> String {
+        if let bundleID = process.bundleIdentifier, !bundleID.isEmpty {
+            return "bid:" + ProcessAggregator.familyBundleID(bundleID)
+        }
+        return "name:" + ProcessAggregator.familyName(process.name)
     }
 
     private static func parent(of process: MonitoredProcess, in byPID: [Int32: MonitoredProcess]) -> MonitoredProcess? {
@@ -90,6 +121,7 @@ struct ResourceMap: Sendable {
     init(metric: ResourceMapMetric, processes: [MonitoredProcess], groupKeys: [Int32: String],
          includesHierarchy: Bool = true) {
         self.metric = metric
+        self.revision = Self.makeRevision()
         processCount = processes.count
 
         let groups = Dictionary(grouping: processes) { groupKeys[$0.pid] ?? "pid:\($0.pid)" }

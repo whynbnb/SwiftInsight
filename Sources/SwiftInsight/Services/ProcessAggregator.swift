@@ -364,7 +364,16 @@ enum ProcessAggregator {
         " (Renderer)", " (Plugin)",
     ]
 
+    private static let familyNameMarkers = [
+        "helper", "renderer", " gpu", " webcontent", " web app", " networking",
+        " crashpad", " plugin", " agent", " service", " (gpu", " (renderer", " (plugin",
+    ]
+
     static func familyName(_ name: String) -> String {
+        // Most daemons and apps carry no helper suffix. Scanning ~20 case-insensitive
+        // suffixes for every process dominated the resource map's grouping cost.
+        let lowered = name.lowercased()
+        guard familyNameMarkers.contains(where: lowered.contains) else { return name }
         var n = name
         for s in familyNameSuffixes {
             if let r = n.range(of: s, options: [.caseInsensitive, .backwards]) {
