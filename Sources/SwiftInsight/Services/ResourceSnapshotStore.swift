@@ -65,16 +65,21 @@ final class ResourceSnapshotStore: ObservableObject {
 
     func load() {
         guard !loaded else { return }
-        loaded = true
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
             snapshots = try JSONDecoder().decode([Slot: ResourceSnapshot].self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            // 尚未保存过快照。
         } catch {
             failed = true
+            return
         }
+        loaded = true
+        failed = false
     }
 
     func request(_ slot: Slot) {
+        load()
+        guard loaded else { return }
         pending = slot
         failed = false
     }
@@ -86,7 +91,6 @@ final class ResourceSnapshotStore: ObservableObject {
             failed = true
             return
         }
-        load()
         var updated = snapshots
         updated[slot] = snapshot
         do {

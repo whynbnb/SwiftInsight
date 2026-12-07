@@ -177,13 +177,19 @@ final class AnomalyCaptureStore: ObservableObject {
 
     func load() {
         guard !loaded else { return }
-        loaded = true
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
         do {
-            captures = try JSONDecoder().decode([AnomalyCapture].self, from: Data(contentsOf: file))
+            let saved = try JSONDecoder().decode([AnomalyCapture].self, from: Data(contentsOf: file))
+            let currentIDs = Set(captures.map(\.id))
+            captures = Array((captures + saved.filter { !currentIDs.contains($0.id) })
+                .sorted { $0.startedAt > $1.startedAt }.prefix(30))
+        } catch CocoaError.fileReadNoSuchFile {
+            // 尚未创建历史文件，可以正常开始保存。
         } catch {
             storageFailed = true
+            return
         }
+        loaded = true
+        storageFailed = false
     }
 
     func save(_ capture: AnomalyCapture) {
@@ -194,6 +200,8 @@ final class AnomalyCaptureStore: ObservableObject {
             captures.insert(capture, at: 0)
             if captures.count > 30 { captures.removeLast(captures.count - 30) }
         }
+        // 保留会话内的新记录，但不要用它覆盖无法读取的旧历史。
+        guard loaded else { return }
         let entries = captures
         let file = file
         diskQueue.async { [weak self] in

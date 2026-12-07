@@ -941,6 +941,7 @@ final class ProcessMonitor: ObservableObject {
     func captureComparisonSnapshot(_ slot: ResourceSnapshotStore.Slot) {
         guard comparison.pending == nil, isRunning else { return }
         comparison.request(slot)
+        guard comparison.pending != nil else { return }
         refreshComparisonSnapshot()
     }
 
