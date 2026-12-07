@@ -59,6 +59,9 @@ struct ResourceMapView: View {
 
             if let current, !current.entries.isEmpty {
                 HStack(spacing: 10) {
+                    Text(L("map.category_dots"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                     ForEach([ProcessCategory.appleSystem, .appleApp, .thirdParty]) { category in
                         CategoryBadge(category: category)
                     }
@@ -90,26 +93,51 @@ private struct ResourceMapTile: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
-    private var tint: Color { entry.process?.category.tint ?? .secondary }
+    private static let tileColors: [Color] = [
+        Color(red: 0.33, green: 0.55, blue: 0.96), // Blue
+        Color(red: 0.63, green: 0.48, blue: 0.91), // Violet
+        Color(red: 0.22, green: 0.73, blue: 0.63), // Teal
+        Color(red: 0.94, green: 0.58, blue: 0.29), // Orange
+        Color(red: 0.89, green: 0.45, blue: 0.65), // Rose
+        Color(red: 0.58, green: 0.74, blue: 0.33), // Lime
+        Color(red: 0.30, green: 0.69, blue: 0.91), // Sky
+        Color(red: 0.93, green: 0.46, blue: 0.43), // Coral
+        Color(red: 0.45, green: 0.74, blue: 0.47), // Green
+        Color(red: 0.77, green: 0.47, blue: 0.84), // Orchid
+        Color(red: 0.86, green: 0.70, blue: 0.30), // Gold
+        Color(red: 0.43, green: 0.48, blue: 0.85), // Indigo
+        Color(red: 0.33, green: 0.68, blue: 0.75), // Cyan
+    ]
+
+    private var tileColor: Color {
+        guard entry.process != nil else { return .secondary }
+        // FNV-1a: keep the group's color across metrics, refreshes and app launches.
+        let hash = entry.id.utf8.reduce(UInt32(2_166_136_261)) { hash, byte in
+            (hash ^ UInt32(byte)) &* 16_777_619
+        }
+        return Self.tileColors[Int(hash % UInt32(Self.tileColors.count))]
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: min(7, size.width / 4, size.height / 4))
-        let opacity = colorScheme == .dark ? 0.26 : 0.20
+        let opacity = colorScheme == .dark ? 0.34 : 0.23
+        let tint = tileColor
         let value = metric.formatted(entry.value)
         Group {
             if let process = entry.process {
                 Button {
                     onSelect(process)
                 } label: {
-                    label(value: value, shape: shape, opacity: opacity)
+                    label(value: value, shape: shape, tint: tint, opacity: opacity)
                 }
                 .buttonStyle(.plain)
                 .onHover { isHovered = $0 }
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityLabel(entry.name)
-                .accessibilityValue("\(metric.title) \(value)")
+                .accessibilityValue("\(metric.title) \(value) · \(process.category.displayName)")
                 .help(tooltip(for: process, value: value))
             } else {
-                label(value: value, shape: shape, opacity: opacity)
+                label(value: value, shape: shape, tint: tint, opacity: opacity)
                     .accessibilityLabel(entry.name)
                     .accessibilityValue("\(metric.title) \(value)")
                     .help("\(entry.name) · \(metric.title) \(value)")
@@ -117,13 +145,21 @@ private struct ResourceMapTile: View {
         }
     }
 
-    private func label(value: String, shape: RoundedRectangle, opacity: Double) -> some View {
+    private func label(value: String, shape: RoundedRectangle, tint: Color, opacity: Double) -> some View {
         VStack(spacing: 2) {
             if size.width >= 48, size.height >= 20 {
-                Text(entry.name)
-                    .font(size.width >= 140 && size.height >= 74 ? .callout.weight(.semibold) : .caption.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 4) {
+                    if let category = entry.process?.category {
+                        Circle()
+                            .fill(category.tint)
+                            .strokeBorder(.primary.opacity(0.25), lineWidth: 0.5)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(entry.name)
+                        .font(size.width >= 140 && size.height >= 74 ? .callout.weight(.semibold) : .caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 if size.height >= 38 {
                     Text(value)
                         .font(.caption.monospacedDigit())
@@ -136,7 +172,7 @@ private struct ResourceMapTile: View {
         .frame(width: size.width, height: size.height)
         .background(tint.opacity(opacity + (isHovered || selected ? 0.14 : 0)), in: shape)
         .overlay {
-            shape.strokeBorder(selected ? Color.accentColor : tint.opacity(isHovered ? 0.65 : 0.28),
+            shape.strokeBorder(selected ? Color.accentColor : tint.opacity(isHovered ? 0.70 : 0.36),
                                lineWidth: selected ? 2 : 1)
         }
         .clipShape(shape)

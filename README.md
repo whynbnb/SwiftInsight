@@ -75,7 +75,7 @@ Focus: **Apple vs third-party** resource breakdown, a **stable menu-bar panel**,
 - **Grouped** — aggregate multi-process apps into expandable groups  
 - **By App** — group by the outermost `.app` bundle, merging nested helper apps (e.g. Edge helpers) and ignoring the foreground/background scope filter  
 - **Parent** — real PPID tree; detached processes of the same app (e.g. crashpad handlers) are attached to the app's main process
-- **Resource Map** — choose it under View and switch between CPU and resident memory (RSS). Tile size reflects usage within the current filters, and color shows the process category. Hover for usage and sample coverage, or click to open details for the representative process.
+- **Resource Map** — choose it under View and switch between CPU and resident memory (RSS). Tile size reflects usage within the current filters, background colors distinguish apps, and the labeled tiles show process categories with dots. Hover for usage and sample coverage, or click to open details for the representative process.
 
 ### System overview
 - **CPU** — user/system, per-core rings (efficiency / performance colors), adaptive multi-row or bar layout for high core counts  
