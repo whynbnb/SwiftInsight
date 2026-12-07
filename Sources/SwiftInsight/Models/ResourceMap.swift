@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 enum ResourceMapMetric: String, CaseIterable, Identifiable {
@@ -186,11 +187,30 @@ struct ResourceMap: Sendable {
     }
 
     static func rectangles(for entries: [Entry], in size: CGSize) -> [CGRect] {
+        guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return [] }
         let total = entries.reduce(0) { $0 + $1.value }
-        guard total > 0, size.width > 0, size.height > 0 else { return [] }
-        let scale = size.width * size.height / total
-        let areas = entries.map { $0.value * scale }
-        var remaining = CGRect(origin: .zero, size: size)
+        guard total > 0, total.isFinite else { return [] }
+
+        // The remainder is shown last in the data but can be one of the largest tiles.
+        let order = entries.indices.sorted { a, b in
+            entries[a].value == entries[b].value ? entries[a].id < entries[b].id : entries[a].value > entries[b].value
+        }
+        let bounds = CGRect(origin: .zero, size: size)
+        let area = size.width * size.height
+        let areas = order.map { CGFloat(entries[$0].value / total) * area }
+        var rectangles = squarified(areas, in: bounds)
+
+        // Floating point can collapse the last strip; the balanced splitter never drops a tile.
+        if rectangles.count != areas.count { rectangles = balancedLayout(areas, in: bounds) }
+
+        // Preserve the caller's entry order for IDs, clicks and nested zoom paths.
+        var result = Array(repeating: CGRect.zero, count: entries.count)
+        for (index, rect) in zip(order, rectangles) { result[index] = rect }
+        return result
+    }
+
+    private static func squarified(_ areas: [CGFloat], in bounds: CGRect) -> [CGRect] {
+        var remaining = bounds
         var rectangles: [CGRect] = []
         rectangles.reserveCapacity(areas.count)
 
@@ -241,6 +261,42 @@ struct ResourceMap: Sendable {
             }
             start = end
         }
+        return rectangles
+    }
+
+    private static func balancedLayout(_ areas: [CGFloat], in bounds: CGRect) -> [CGRect] {
+        var rectangles = Array(repeating: CGRect.zero, count: areas.count)
+
+        // Split along the long axis near half the weight, then recurse in both halves.
+        func split(_ remaining: ArraySlice<CGFloat>, in rect: CGRect) {
+            guard let first = remaining.first else { return }
+            if remaining.count == 1 {
+                rectangles[remaining.startIndex] = rect
+                return
+            }
+
+            let total = remaining.reduce(0, +)
+            guard total > 0 else { return }
+            let half = total / 2
+            var left = first
+            var cut = remaining.startIndex + 1
+            while cut < remaining.endIndex - 1, abs(half - (left + remaining[cut])) < abs(half - left) {
+                left += remaining[cut]
+                cut += 1
+            }
+            let ratio = left / total
+            if rect.width >= rect.height {
+                let boundary = rect.minX + rect.width * ratio
+                split(remaining[..<cut], in: CGRect(x: rect.minX, y: rect.minY, width: boundary - rect.minX, height: rect.height))
+                split(remaining[cut...], in: CGRect(x: boundary, y: rect.minY, width: rect.maxX - boundary, height: rect.height))
+            } else {
+                let boundary = rect.minY + rect.height * ratio
+                split(remaining[..<cut], in: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: boundary - rect.minY))
+                split(remaining[cut...], in: CGRect(x: rect.minX, y: boundary, width: rect.width, height: rect.maxY - boundary))
+            }
+        }
+
+        split(areas[...], in: bounds)
         return rectangles
     }
 }
