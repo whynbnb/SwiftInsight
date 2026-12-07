@@ -23,7 +23,8 @@ final class MenuBarController: NSObject, ObservableObject {
     private var panelContent: MenuBarPanelView?
     /// 面板关闭后延迟释放：不常用面板不再长期占用视图树与图层内存
     private var panelTeardown: DispatchWorkItem?
-    private var dataCancellables = Set<AnyCancellable>()
+    private var iconCancellable: AnyCancellable?
+    private var panelCancellable: AnyCancellable?
     private var preferenceCancellables = Set<AnyCancellable>()
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -57,7 +58,7 @@ final class MenuBarController: NSObject, ObservableObject {
         self.monitor = monitor
 
         if statusItem != nil {
-            bindIconOnly(monitor)
+            bindIcon(monitor)
             return
         }
 
@@ -73,7 +74,7 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         statusItem = item
 
-        bindIconOnly(monitor)
+        bindIcon(monitor)
         bindPreferences()
     }
 
@@ -201,27 +202,18 @@ final class MenuBarController: NSObject, ObservableObject {
         }
     }
 
-    /// 常驻：只订阅 systemMetrics → 图标
-    private func bindIconOnly(_ monitor: ProcessMonitor) {
-        dataCancellables.removeAll()
-        monitor.$systemMetrics
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.refreshIcon()
-            }
-            .store(in: &dataCancellables)
+    private func bindIcon(_ monitor: ProcessMonitor) {
+        iconCancellable = monitor.menuBarIconUpdates.sink { [weak self] in self?.refreshIcon() }
         refreshIcon()
     }
 
     /// 面板打开时再订阅；关闭即取消
     private func bindPanelData(_ monitor: ProcessMonitor) {
-        dataCancellables.removeAll()
-        monitor.menuBarPanelUpdates
+        panelCancellable = monitor.menuBarPanelUpdates
             .sink { [weak self] in
                 guard let self, self.isVisible, let monitor = self.monitor else { return }
                 self.panelContent?.reload(from: monitor)
             }
-            .store(in: &dataCancellables)
     }
 
     private var isVisible: Bool { panel?.isVisible == true }
@@ -278,10 +270,7 @@ final class MenuBarController: NSObject, ObservableObject {
         removeFocusObservers()
         panel?.orderOut(nil)
         monitor?.setMenuBarPanelVisible(false)
-        // 退回仅图标订阅
-        if let monitor {
-            bindIconOnly(monitor)
-        }
+        panelCancellable = nil
         schedulePanelTeardown()
     }
 
@@ -500,8 +489,8 @@ final class MenuBarController: NSObject, ObservableObject {
 
     private func refreshIcon() {
         guard let monitor, let button = statusItem?.button else { return }
-        let cpu = monitor.systemMetrics.cpuUsed
-        let mem = monitor.systemMetrics.memoryUsedPercent
+        let cpu = monitor.menuBarIconMetrics.cpuUsed
+        let mem = monitor.menuBarIconMetrics.memoryUsedPercent
         let cpuBucket = Int(cpu.rounded())
         let memBucket = Int(mem.rounded())
         // 1% 分桶 + 模式；未变则跳过 image / tooltip / length
@@ -759,8 +748,7 @@ final class MenuBarPanelView: NSView {
     }
 
     func reload(from monitor: ProcessMonitor) {
-        let m = monitor.systemMetrics
-        let s = monitor.summary
+        let (m, s) = monitor.menuBarPanelData
 
         // 压力环
         let pressureColor: NSColor = {

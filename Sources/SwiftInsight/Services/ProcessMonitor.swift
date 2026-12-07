@@ -21,6 +21,12 @@ final class ProcessMonitor: ObservableObject {
     private(set) var menuBarMemoryTops: [ProcessRankingItem] = []
     private let menuBarPanelUpdate = PassthroughSubject<Void, Never>()
     var menuBarPanelUpdates: AnyPublisher<Void, Never> { menuBarPanelUpdate.eraseToAnyPublisher() }
+    private let menuBarIconUpdate = PassthroughSubject<Void, Never>()
+    var menuBarIconUpdates: AnyPublisher<Void, Never> { menuBarIconUpdate.eraseToAnyPublisher() }
+    private(set) var menuBarIconMetrics = SystemMetrics()
+    private var panelData: (SystemMetrics, ResourceSummary)?
+    var menuBarPanelData: (SystemMetrics, ResourceSummary) { panelData ?? (systemMetrics, summary) }
+    private var usesMainSampling: Bool { mainWindowVisible && !isRefreshPaused }
     @Published private(set) var selectedDetail = ProcessDetailInfo()
     @Published private(set) var systemHistory: [SystemHistorySample] = []
     @Published private(set) var processHistory: [MetricSample] = []
@@ -410,9 +416,8 @@ final class ProcessMonitor: ObservableObject {
         let paused = isManualLock || isControlPaused
         guard isRefreshPaused != paused else { return }
         isRefreshPaused = paused
-        if !paused, isRunning, mainWindowVisible {
-            refreshFull()
-        }
+        restartTimers()
+        if isRunning, mainWindowVisible { refresh() }
     }
 
     /// 主窗口显示时挂载 Control 暂停监听（由 App 注入）
@@ -450,13 +455,14 @@ final class ProcessMonitor: ObservableObject {
     func setMenuBarPanelVisible(_ visible: Bool) {
         guard menuBarPanelVisible != visible else { return }
         menuBarPanelVisible = visible
+        if !visible { panelData = nil }
         restartIconTimer()
         restartPanelTimer()
         restartWatchTimer()
         guard isRunning else { return }
         if visible {
             // 主窗口已在采全量时直接用现成 rankings；否则立刻面板采样
-            if !mainWindowVisible {
+            if !usesMainSampling {
                 refreshPanel()
             }
         } else if !mainWindowVisible {
@@ -482,6 +488,7 @@ final class ProcessMonitor: ObservableObject {
         }
         if !menuBarCPUTops.isEmpty { menuBarCPUTops = [] }
         if !menuBarMemoryTops.isEmpty { menuBarMemoryTops = [] }
+        panelData = nil
         lastProcessSample = []
         summary = ResourceSummary()
         if !groupMemberships.isEmpty { groupMemberships = [:] }
@@ -521,15 +528,11 @@ final class ProcessMonitor: ObservableObject {
     private func restartMainTimer() {
         mainTimer?.invalidate()
         mainTimer = nil
-        guard isRunning, mainWindowVisible else { return }
+        guard isRunning, usesMainSampling else { return }
         mainTimer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, self.isRunning, self.mainWindowVisible else { return }
-                if !self.isRefreshPaused {
-                    self.refreshFull()
-                } else if AppPreferences.shared.anomalyCaptureEnabled {
-                    self.refreshIconMetrics()
-                }
+                guard let self, self.isRunning, self.usesMainSampling else { return }
+                self.refreshFull()
             }
         }
         if let mainTimer {
@@ -537,14 +540,14 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    /// 图标轨：主窗口关 + 面板关 → 只刷整机指标
+    /// 主窗口不采样且面板关闭时，图标仍实时更新。
     private func restartIconTimer() {
         iconTimer?.invalidate()
         iconTimer = nil
-        guard isRunning, !mainWindowVisible, !menuBarPanelVisible else { return }
+        guard isRunning, !usesMainSampling, !menuBarPanelVisible else { return }
         iconTimer = Timer.scheduledTimer(withTimeInterval: menuBarIconInterval, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, self.isRunning, !self.mainWindowVisible, !self.menuBarPanelVisible else { return }
+                guard let self, self.isRunning, !self.usesMainSampling, !self.menuBarPanelVisible else { return }
                 self.refreshIconMetrics()
             }
         }
@@ -553,14 +556,14 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    /// 面板轨：仅面板展开时跑（含排名）；主窗口打开时复用全量数据，不另开采样
+    /// 主窗口采样时复用全量结果；主窗口暂停后由面板独立采样。
     private func restartPanelTimer() {
         panelTimer?.invalidate()
         panelTimer = nil
-        guard isRunning, menuBarPanelVisible, !mainWindowVisible else { return }
+        guard isRunning, menuBarPanelVisible, !usesMainSampling else { return }
         panelTimer = Timer.scheduledTimer(withTimeInterval: menuBarPanelInterval, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, self.isRunning, self.menuBarPanelVisible, !self.mainWindowVisible else { return }
+                guard let self, self.isRunning, self.menuBarPanelVisible, !self.usesMainSampling else { return }
                 self.refreshPanel()
             }
         }
@@ -858,9 +861,9 @@ final class ProcessMonitor: ObservableObject {
             return
         }
         guard shouldSampleAnomaly(at: now) else { return }
-        if mainWindowVisible, !isRefreshPaused {
+        if usesMainSampling {
             refreshFull()
-        } else if menuBarPanelVisible, !mainWindowVisible {
+        } else if menuBarPanelVisible {
             refreshPanel()
         } else {
             beginSample(kind: .backgroundProcesses)
@@ -911,7 +914,7 @@ final class ProcessMonitor: ObservableObject {
     private func refreshWatches() {
         guard watchSampleIsDue(at: ProcessInfo.processInfo.systemUptime) else { return }
         if mainWindowVisible, !isRefreshPaused, refreshInterval <= ResourceWatchStore.interval { return }
-        if !mainWindowVisible, menuBarPanelVisible { return }
+        if !usesMainSampling, menuBarPanelVisible { return }
         beginSample(kind: .backgroundProcesses)
     }
 
@@ -924,7 +927,7 @@ final class ProcessMonitor: ObservableObject {
 
     /// 工具栏 / 快捷键：按当前可见轨道刷新
     func refresh() {
-        if mainWindowVisible {
+        if usesMainSampling {
             refreshFull()
         } else if menuBarPanelVisible {
             refreshPanel()
@@ -963,7 +966,8 @@ final class ProcessMonitor: ObservableObject {
         selectGroup(nil)
         processScope = .all
         displayMode = .flat
-        refreshFull()
+        if isManualLock { toggleManualLock() }
+        if usesMainSampling { refreshFull() }
     }
 
     func consumeLocatedPID() {
@@ -1062,7 +1066,7 @@ final class ProcessMonitor: ObservableObject {
                 var triggered = false
                 defer {
                     self.isSampling = false
-                    if self.mainWindowVisible, self.processToLocate != nil, kind != .full {
+                    if self.usesMainSampling, self.processToLocate != nil, kind != .full {
                         self.refreshFull()
                     } else if self.comparison.pending != nil {
                         self.refreshComparisonSnapshot()
@@ -1086,19 +1090,25 @@ final class ProcessMonitor: ObservableObject {
                     if let capture = self.activeAnomaly, capture.frames.count == 1 { self.anomalies.save(capture) }
                 }
                 triggered = self.observeAnomaly(snapshot)
+                let iconChanged = self.updateMenuBarIcon(from: snapshot.systemMetrics)
                 switch kind {
                 case .icon:
-                    self.applyIconSnapshot(snapshot)
+                    if iconChanged, !self.mainWindowVisible, !self.menuBarPanelVisible {
+                        self.systemMetrics = snapshot.systemMetrics
+                    }
                 case .panel:
                     self.applyPanelSnapshot(snapshot)
                 case .full:
-                    self.applyFullSnapshot(snapshot, sampledGroups: sampledGroups, memberships: memberships)
+                    if self.usesMainSampling {
+                        self.applyFullSnapshot(snapshot, sampledGroups: sampledGroups, memberships: memberships)
+                    } else if self.menuBarPanelVisible {
+                        self.applyPanelSnapshot(snapshot)
+                    }
                 case .backgroundProcesses:
                     guard self.activeAnomaly != nil || !self.watches.targets.isEmpty else { return }
                     self.previousCPU = snapshot.previousCPU
                     self.classificationCache = snapshot.classificationCache
                     self.usernameCache = snapshot.usernameCache
-                    self.applyIconSnapshot(snapshot)
                 case .comparison:
                     break
                 }
@@ -1106,17 +1116,16 @@ final class ProcessMonitor: ObservableObject {
         }
     }
 
-    /// 图标轨：只在 1% 分桶变化时发布，避免隐藏主窗口 SwiftUI 空转
-    private func applyIconSnapshot(_ snapshot: ProcessSampler.Snapshot) {
-        // 采样期间窗口 / 面板可能已打开：丢弃过期的轻量快照，避免覆盖全量指标
-        guard !mainWindowVisible, !menuBarPanelVisible else { return }
-        let cpu = Int(snapshot.systemMetrics.cpuUsed.rounded())
-        let mem = Int(snapshot.systemMetrics.memoryUsedPercent.rounded())
-        if cpu == lastIconCPUBucket, mem == lastIconMemBucket { return }
+    @discardableResult
+    private func updateMenuBarIcon(from metrics: SystemMetrics) -> Bool {
+        let cpu = Int(metrics.cpuUsed.rounded())
+        let mem = Int(metrics.memoryUsedPercent.rounded())
+        if cpu == lastIconCPUBucket, mem == lastIconMemBucket { return false }
         lastIconCPUBucket = cpu
         lastIconMemBucket = mem
-        // 不碰 lastUpdate，减少无关 @Published 广播
-        systemMetrics = snapshot.systemMetrics
+        menuBarIconMetrics = metrics
+        menuBarIconUpdate.send()
+        return true
     }
 
     /// 面板轨：系统指标 + 菜单栏 Top（不写 processes，避免隐藏主窗口列表重绘）
@@ -1127,9 +1136,7 @@ final class ProcessMonitor: ObservableObject {
         classificationCache = snapshot.classificationCache
         let liveUIDs = Set(snapshot.processes.map(\.uid))
         usernameCache = snapshot.usernameCache.filter { liveUIDs.contains($0.key) }
-        lastUpdate = snapshot.timestamp
-        summary = snapshot.summary
-        systemMetrics = snapshot.systemMetrics
+        panelData = (snapshot.systemMetrics, snapshot.summary)
         lastProcessSample = snapshot.processes
         publishMenuBarTops(from: snapshot.processes)
         menuBarPanelUpdate.send()
@@ -1163,6 +1170,7 @@ final class ProcessMonitor: ObservableObject {
         lastProcessSample = snapshot.processes
         // 面板未展开时无需维护菜单栏 Top；打开面板时会用最近快照即时重建
         if menuBarPanelVisible {
+            panelData = (snapshot.systemMetrics, snapshot.summary)
             publishMenuBarTops(from: snapshot.processes)
             menuBarPanelUpdate.send()
         }
