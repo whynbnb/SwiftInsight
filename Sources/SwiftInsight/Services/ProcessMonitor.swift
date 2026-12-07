@@ -803,22 +803,11 @@ final class ProcessMonitor: ObservableObject {
 
     // MARK: - Kill / Sample
 
-    /// 按进程快照终止：执行前校验身份，避免确认期间 / 菜单停留期间 PID 被复用误杀新进程
+    /// 发送信号前重新读取内核身份，锁定或过期的列表不能用来确认 PID。
     func terminate(_ target: MonitoredProcess, force: Bool = false) {
-        guard let current = processes.first(where: { $0.pid == target.pid }),
-              current.name == target.name,
-              current.path == target.path,
-              current.startTime == target.startTime else {
-            return
-        }
-        terminate(pid: target.pid, force: force)
-    }
-
-    func terminate(pid: Int32, force: Bool = false) {
-        // PID 可能已被系统复用：只处理当前快照里仍存在的进程
-        guard processes.contains(where: { $0.pid == pid }) else { return }
+        guard ProcessSampler.isCurrentProcess(target) else { return }
         let sig = force ? SIGKILL : SIGTERM
-        kill(pid, sig)
+        guard kill(target.pid, sig) == 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.refresh()
         }
@@ -1666,6 +1655,18 @@ private enum ProcessSampler {
         var bytes = stride
         guard sysctl(&mib, 4, &info, &bytes, nil, 0) == 0, bytes == stride else { return nil }
         return identity(from: info)
+    }
+
+    static func isCurrentProcess(_ target: MonitoredProcess) -> Bool {
+        guard target.pid > 0, let start = target.startTime else { return false }
+        if !target.path.isEmpty {
+            var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            guard processPath(pid: target.pid, cachedPath: target.path, buffer: &buffer) == target.path else {
+                return false
+            }
+        }
+        guard let current = kinfoIdentity(for: target.pid) ?? bsdIdentity(for: target.pid) else { return false }
+        return current.pid == target.pid && current.startTime == start
     }
 
     private static func processPath(pid: Int32, cachedPath: String?, buffer: inout [CChar]) -> String {
