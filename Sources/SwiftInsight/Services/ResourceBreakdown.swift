@@ -28,11 +28,19 @@ enum ResourceBreakdown {
     static func applications(in processes: [MonitoredProcess]) -> [ResourceEntry] {
         let byPID = Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, $0) })
         var entries: [String: ResourceEntry] = [:]
+        var appIDs: [String: String] = [:]
         for process in processes {
-            let key = ProcessAggregator.groupKey(for: process, all: byPID, outermostApp: true)
+            var key = ProcessAggregator.groupKey(for: process, all: byPID, outermostApp: true)
             let name: String
             if key.hasPrefix("app:") {
-                name = URL(fileURLWithPath: String(key.dropFirst(4))).deletingPathExtension().lastPathComponent
+                let path = String(key.dropFirst(4))
+                name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                if let cached = appIDs[path] {
+                    key = cached
+                } else {
+                    key = ProcessClassifier.bundleIdentifier(forPath: path).map { "bid:" + $0.lowercased() } ?? key
+                    appIDs[path] = key
+                }
             } else {
                 name = process.name
             }

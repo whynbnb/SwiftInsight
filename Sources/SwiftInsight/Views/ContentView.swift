@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var processToScrollTo: Int32?
     @State private var showAnomalies = false
     @State private var showWatches = false
+    @State private var showComparison = false
     @State private var showTerminateConfirm = false
     @State private var terminateForce = false
     /// 弹确认框时的进程身份：防止确认期间 PID 被复用后误杀新进程
@@ -65,6 +66,9 @@ struct ContentView: View {
                 selectedApp: selectedProcess.flatMap(ResourceWatchTarget.application(for:))
             )
         }
+        .sheet(isPresented: $showComparison) {
+            ResourceComparisonView(store: monitor.comparison, capture: monitor.captureComparisonSnapshot)
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -80,6 +84,13 @@ struct ContentView: View {
                     Label(L("watch.title"), systemImage: "star")
                 }
                 .help(L("watch.title"))
+
+                Button {
+                    showComparison = true
+                } label: {
+                    Label(L("compare.title"), systemImage: "rectangle.split.2x1")
+                }
+                .help(L("compare.title"))
 
                 Picker(L("settings.refresh"), selection: $monitor.refreshInterval) {
                     Text(L("settings.1s")).tag(1.0)

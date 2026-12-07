@@ -15,6 +15,7 @@
 		1F363352616DED4F6DC5D27A /* ProcessInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FC675DCC90766C420B74B18 /* ProcessInspector.swift */; };
 		257EF0EFEFE3A4FDFE46F720 /* AnomalyHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14BE619270327CE8AD36D0D8 /* AnomalyHistoryView.swift */; };
 		3384EFC1607AD6A7EFAD7A41 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC71ACF22310115BAC6B19AA /* SettingsView.swift */; };
+		36BC247C4337C78B3613509E /* ResourceSnapshotStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9CCA1D5FAE413ECA01D99DE /* ResourceSnapshotStore.swift */; };
 		36D06A30F1B5A33B04BB73A1 /* ProcessTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F5067E32F8A639C3847E0C /* ProcessTableView.swift */; };
 		37AE65F9948B3FC6CFCD129A /* ProcessGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 782E651B9410FE24188C7F64 /* ProcessGroupStore.swift */; };
 		3A20B052FB14C5B6828D8FC7 /* BuiltinRuleCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */; };
@@ -41,6 +42,7 @@
 		D79CE0EA7A86C7C446E3DA09 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC15AC7DAA9195BA6C32F75 /* AppDelegate.swift */; };
 		D7AA7925277573B4BD7EAC21 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53837D20AE7C654685562867 /* AppSession.swift */; };
 		D9906EA4B86E8120E86E1103 /* ResourceWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5553901F373FB876B82E59A3 /* ResourceWatchView.swift */; };
+		DDF013E52A25AD3D5939B4EE /* ResourceComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB211C557DD1C6CAC05CA621 /* ResourceComparisonView.swift */; };
 		E0C382CD99392B9FA2BADE87 /* ProcessAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77BBA1CBF5D63BB4E04DC02B /* ProcessAggregator.swift */; };
 		E2E7B0E55D1BD4BDD0EE6A04 /* AnomalyCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC4878CDC6FD00BEEDEB6DA /* AnomalyCapture.swift */; };
 		E568A7D8A194388468793486 /* SystemOverviewViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */; };
@@ -99,6 +101,7 @@
 		A6BEFE8837ECA5AD541C4127 /* MenuBarModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarModels.swift; sourceTree = "<group>"; };
 		A83AD4E6ED34ABC2A6492A04 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A8A230FF8A2BEEEC3B236D03 /* ProcessGroupMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGroupMatcher.swift; sourceTree = "<group>"; };
+		AB211C557DD1C6CAC05CA621 /* ResourceComparisonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceComparisonView.swift; sourceTree = "<group>"; };
 		BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemOverviewViews.swift; sourceTree = "<group>"; };
 		CC12B4B2251A1EBA5A788A18 /* ProcessGroupModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGroupModels.swift; sourceTree = "<group>"; };
 		CD907D42EBC669C695C7F3B8 /* HistoryChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryChartsView.swift; sourceTree = "<group>"; };
@@ -107,6 +110,7 @@
 		DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltinRuleCatalog.swift; sourceTree = "<group>"; };
 		E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
 		E85304F9E81CF35C5A869C09 /* SwiftInsightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftInsightApp.swift; sourceTree = "<group>"; };
+		E9CCA1D5FAE413ECA01D99DE /* ResourceSnapshotStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceSnapshotStore.swift; sourceTree = "<group>"; };
 		F294920FB9C0E8666D593522 /* ControlKeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControlKeyMonitor.swift; sourceTree = "<group>"; };
 		F33F4B0453373F59E272181C /* MainWindowAccessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowAccessor.swift; sourceTree = "<group>"; };
 		FC71ACF22310115BAC6B19AA /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -209,6 +213,7 @@
 				1A85859F8AEA91CA33FBF8A8 /* ProcessMonitor.swift */,
 				6209B2338C11A09DB8E09AF0 /* ProcessParentTree.swift */,
 				4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */,
+				E9CCA1D5FAE413ECA01D99DE /* ResourceSnapshotStore.swift */,
 				9FD5C088DB603FCA8772743C /* ResourceWatchStore.swift */,
 				8A347488FD28431B5AF1BB05 /* SystemMetricsCollector.swift */,
 			);
@@ -249,6 +254,7 @@
 				CD907D42EBC669C695C7F3B8 /* HistoryChartsView.swift */,
 				87498E0FF669121EBEC4EFB0 /* MenuBarCompactView.swift */,
 				84F5067E32F8A639C3847E0C /* ProcessTableView.swift */,
+				AB211C557DD1C6CAC05CA621 /* ResourceComparisonView.swift */,
 				5553901F373FB876B82E59A3 /* ResourceWatchView.swift */,
 				FC71ACF22310115BAC6B19AA /* SettingsView.swift */,
 				BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */,
@@ -416,6 +422,8 @@
 				36D06A30F1B5A33B04BB73A1 /* ProcessTableView.swift in Sources */,
 				C4963F9689C39F50AF38FABE /* ProcessTreeModels.swift in Sources */,
 				BBBF152B0EAFB545077969A8 /* ResourceBreakdown.swift in Sources */,
+				DDF013E52A25AD3D5939B4EE /* ResourceComparisonView.swift in Sources */,
+				36BC247C4337C78B3613509E /* ResourceSnapshotStore.swift in Sources */,
 				BC4807B048A428B8066EC0B7 /* ResourceWatchStore.swift in Sources */,
 				D9906EA4B86E8120E86E1103 /* ResourceWatchView.swift in Sources */,
 				3384EFC1607AD6A7EFAD7A41 /* SettingsView.swift in Sources */,

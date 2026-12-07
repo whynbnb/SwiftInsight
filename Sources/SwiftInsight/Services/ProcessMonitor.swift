@@ -132,6 +132,7 @@ final class ProcessMonitor: ObservableObject {
     private let historyStore = MetricsHistoryStore()
     let anomalies = AnomalyCaptureStore()
     let watches = ResourceWatchStore()
+    let comparison = ResourceSnapshotStore()
     private var watchTimer: Timer?
     private var watchTargetsCancellable: AnyCancellable?
     private var lastWatchSample: TimeInterval?
@@ -367,6 +368,7 @@ final class ProcessMonitor: ObservableObject {
 
     func stop() {
         isRunning = false
+        comparison.complete(nil)
         watchTimer?.invalidate()
         watchTimer = nil
         finishAnomaly()
@@ -933,6 +935,20 @@ final class ProcessMonitor: ObservableObject {
         beginSample(kind: .full)
     }
 
+    func captureComparisonSnapshot(_ slot: ResourceSnapshotStore.Slot) {
+        guard comparison.pending == nil, isRunning else { return }
+        comparison.request(slot)
+        refreshComparisonSnapshot()
+    }
+
+    private func refreshComparisonSnapshot() {
+        if mainWindowVisible, !isRefreshPaused {
+            refreshFull()
+        } else {
+            beginSample(kind: .comparison)
+        }
+    }
+
     func locateProcess(_ process: MonitoredProcess) {
         processToLocate = process
         pendingLocatedPID = nil
@@ -969,6 +985,8 @@ final class ProcessMonitor: ObservableObject {
         case full
         /// 异常窗口期或关注列表需要进程快照；不发布主窗口或菜单栏面板数据
         case backgroundProcesses
+        /// 手动比较拍照（主窗口锁定时不改变现有列表）
+        case comparison
     }
 
     private func beginSample(kind: SampleKind) {
@@ -982,11 +1000,12 @@ final class ProcessMonitor: ObservableObject {
         let generation = samplingGeneration
         let uptime = ProcessInfo.processInfo.systemUptime
         // 面板轨：不调 helper sample（spawn+JSON 贵）；仅主窗口用特权补全
-        let useHelper = (kind == .full)
+        let useHelper = kind == .full || kind == .comparison
         let captureID = kind != .icon && shouldSampleAnomaly(at: uptime)
             ? activeAnomaly?.id : nil
         let watchTargets = kind != .icon && watchSampleIsDue(at: uptime) ? watches.targets : []
-        let needsGroups = kind == .full || captureID != nil || watchTargets.contains { $0.kind == .group }
+        let comparisonSlot = kind == .full || kind == .comparison ? comparison.pending : nil
+        let needsGroups = kind == .full || comparisonSlot != nil || captureID != nil || watchTargets.contains { $0.kind == .group }
         let sampledGroups = needsGroups ? groupDefinitions : nil
         guard kind != .backgroundProcesses || captureID != nil || !watchTargets.isEmpty else {
             isSampling = false
@@ -998,15 +1017,16 @@ final class ProcessMonitor: ObservableObject {
                 if kind == .icon {
                     return ProcessSampler.collectMetricsOnly()
                 }
-                let sensors = kind == .backgroundProcesses ? .init() : PrivilegedMetricsClient.currentSensors()
-                if kind != .backgroundProcesses { PrivilegedMetricsClient.refreshSensorsAsync() }
+                let fullMetrics = kind == .full || kind == .panel
+                let sensors = fullMetrics ? PrivilegedMetricsClient.currentSensors() : .init()
+                if fullMetrics { PrivilegedMetricsClient.refreshSensorsAsync() }
                 return ProcessSampler.collect(
                     previousCPU: previousCPU,
                     classificationCache: classificationCache,
                     usernameCache: usernameCache,
                     useHelper: useHelper,
                     sensors: sensors,
-                    metricsMode: kind == .backgroundProcesses ? .icon : .full
+                    metricsMode: fullMetrics ? .full : .icon
                 )
             }
             let memberships = autoreleasepool { sampledGroups?.memberships(for: snapshot.processes) }
@@ -1014,13 +1034,23 @@ final class ProcessMonitor: ObservableObject {
                 guard !watchTargets.isEmpty, !snapshot.processes.isEmpty else { return [String: ResourceUsage]() }
                 return ResourceWatchTarget.values(for: watchTargets, processes: snapshot.processes, memberships: memberships ?? [:])
             }
+            let breakdown: ResourceSnapshot? = autoreleasepool {
+                guard captureID != nil || comparisonSlot != nil,
+                      let memberships, let sampledGroups, !snapshot.processes.isEmpty else { return nil }
+                return ResourceSnapshot(
+                    timestamp: snapshot.timestamp,
+                    applications: ResourceBreakdown.applications(in: snapshot.processes),
+                    groups: ResourceBreakdown.groups(in: snapshot.processes, definitions: sampledGroups.groups, memberships: memberships)
+                        .filter { $0.usage.processCount > 0 }
+                )
+            }
             let frame: AnomalyCapture.Frame? = autoreleasepool {
-                guard captureID != nil, let memberships, let sampledGroups, !snapshot.processes.isEmpty else { return nil }
+                guard captureID != nil, let breakdown else { return nil }
                 return AnomalyCapture.Frame(
                     timestamp: snapshot.timestamp,
                     metrics: snapshot.systemMetrics,
-                    apps: ResourceBreakdown.applications(in: snapshot.processes),
-                    groups: ResourceBreakdown.groups(in: snapshot.processes, definitions: sampledGroups.groups, memberships: memberships)
+                    apps: breakdown.applications,
+                    groups: breakdown.groups
                 )
             }
             DispatchQueue.main.async {
@@ -1030,11 +1060,16 @@ final class ProcessMonitor: ObservableObject {
                     self.isSampling = false
                     if self.mainWindowVisible, self.processToLocate != nil, kind != .full {
                         self.refreshFull()
+                    } else if self.comparison.pending != nil {
+                        self.refreshComparisonSnapshot()
                     } else if triggered {
                         self.refreshAnomaly()
                     }
                 }
                 guard self.isRunning, self.samplingGeneration == generation else { return }
+                if let comparisonSlot, comparisonSlot == self.comparison.pending {
+                    self.comparison.complete(breakdown)
+                }
                 if !watchValues.isEmpty, self.watches.targets == watchTargets,
                    sampledGroups == nil || sampledGroups == self.groupDefinitions {
                     self.lastWatchSample = snapshot.uptime
@@ -1060,6 +1095,8 @@ final class ProcessMonitor: ObservableObject {
                     self.classificationCache = snapshot.classificationCache
                     self.usernameCache = snapshot.usernameCache
                     self.applyIconSnapshot(snapshot)
+                case .comparison:
+                    break
                 }
             }
         }
