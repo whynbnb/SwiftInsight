@@ -122,6 +122,13 @@ struct SettingsView: View {
 
     private var refreshTab: some View {
         Form {
+            Section(L("anomaly.title")) {
+                Toggle(L("anomaly.enabled"), isOn: $prefs.anomalyCaptureEnabled)
+                Text(L("anomaly.caption"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section(L("settings.refresh")) {
                 Picker(L("settings.refresh_interval"), selection: $monitor.refreshInterval) {
                     Text(L("settings.1s")).tag(1.0)

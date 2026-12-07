@@ -81,6 +81,7 @@ final class AppPreferences: ObservableObject {
     private static let themeKey = "appTheme"
     private static let detailPanelPositionKey = "detailPanelPosition"
     private static let rememberViewStateKey = "rememberViewState"
+    private static let anomalyCaptureKey = "anomalyCaptureEnabled"
     private static let rankingTabKey = "rankingTab"
     private static let hiddenCategoryFiltersKey = "hiddenCategoryFilters"
     private static let menuBarTopCountKey = "menuBarTopCount"
@@ -116,6 +117,10 @@ final class AppPreferences: ObservableObject {
         didSet {
             UserDefaults.standard.set(rememberViewState, forKey: Self.rememberViewStateKey)
         }
+    }
+
+    @Published var anomalyCaptureEnabled: Bool {
+        didSet { UserDefaults.standard.set(anomalyCaptureEnabled, forKey: Self.anomalyCaptureKey) }
     }
 
     /// 「谁在吃资源」当前标签页
@@ -189,6 +194,7 @@ final class AppPreferences: ObservableObject {
             ? true
             : UserDefaults.standard.bool(forKey: Self.rememberViewStateKey)
         rememberViewState = remember
+        anomalyCaptureEnabled = UserDefaults.standard.object(forKey: Self.anomalyCaptureKey) as? Bool ?? true
 
         if remember,
            let raw = UserDefaults.standard.string(forKey: Self.rankingTabKey),
@@ -661,6 +667,22 @@ enum L10n {
         "mb.system_info": "系统信息",
         "mb.none": "暂无",
         "mb.locate": "在主窗口定位进程",
+        "anomaly.title": "异常捕捉",
+        "diagnostics.done": "完成",
+        "anomaly.enabled": "启用异常捕捉",
+        "anomaly.caption": "整机 CPU ≥ 90% 或内存压力达到警告并持续至少 10 秒时，记录接下来约 30 秒的高占用应用与分组。关闭后停止检测和采样，仍可查看已保存记录。",
+        "anomaly.trigger.cpu": "CPU 高占用",
+        "anomaly.trigger.memory": "内存压力",
+        "anomaly.notification": "%@：已开始捕捉，可在 SwiftInsight 中回看。",
+        "anomaly.empty": "没有异常记录",
+        "anomaly.choose": "选择一条异常记录",
+        "anomaly.waiting": "正在等待首个样本…",
+        "anomaly.frames": "采样时间",
+        "anomaly.apps.cpu": "CPU 占用最高的应用与进程",
+        "anomaly.apps.memory": "内存占用最高的应用与进程",
+        "anomaly.groups": "自定义分组",
+        "anomaly.storage_error": "无法读取或写入本地异常记录。",
+        "anomaly.pressure": "内存压力：%@",
         "mb.process_exited": "这个进程已退出。",
         "mb.pressure_tip": "内核档位 %d · memorystatus_level 推算 %.0f%%",
         "mb.cores_tip": "%d 核 · E %.0f%% · P %.0f%%",
@@ -1060,6 +1082,22 @@ enum L10n {
         "mb.system_info": "System Information",
         "mb.none": "None",
         "mb.locate": "Locate Process in Main Window",
+        "anomaly.title": "Anomaly Capture",
+        "diagnostics.done": "Done",
+        "anomaly.enabled": "Enable Anomaly Capture",
+        "anomaly.caption": "When system CPU is at least 90% or memory pressure is at Warning or above for at least 10 seconds, capture about 30 seconds of top apps and groups. Turning this off stops detection and sampling. Saved captures remain available.",
+        "anomaly.trigger.cpu": "High CPU Usage",
+        "anomaly.trigger.memory": "Memory Pressure",
+        "anomaly.notification": "%@: capture started. Review it in SwiftInsight.",
+        "anomaly.empty": "No Anomaly Captures",
+        "anomaly.choose": "Select a capture",
+        "anomaly.waiting": "Waiting for the first sample…",
+        "anomaly.frames": "Sample Time",
+        "anomaly.apps.cpu": "Top Apps and Processes by CPU",
+        "anomaly.apps.memory": "Top Apps and Processes by Memory",
+        "anomaly.groups": "Custom Groups",
+        "anomaly.storage_error": "Couldn’t read or write local captures.",
+        "anomaly.pressure": "Memory pressure: %@",
         "mb.process_exited": "This process has exited.",
         "mb.pressure_tip": "Kernel level %d · est. %.0f%% from memorystatus_level",
         "mb.cores_tip": "%d cores · E %.0f%% · P %.0f%%",

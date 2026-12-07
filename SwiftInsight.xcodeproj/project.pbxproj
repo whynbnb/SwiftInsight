@@ -13,10 +13,10 @@
 		15DC57609520F1399D2DC382 /* ProcessParentTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6209B2338C11A09DB8E09AF0 /* ProcessParentTree.swift */; };
 		1DA6048D5C84ABB2033AE485 /* ControlKeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F294920FB9C0E8666D593522 /* ControlKeyMonitor.swift */; };
 		1F363352616DED4F6DC5D27A /* ProcessInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FC675DCC90766C420B74B18 /* ProcessInspector.swift */; };
+		257EF0EFEFE3A4FDFE46F720 /* AnomalyHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14BE619270327CE8AD36D0D8 /* AnomalyHistoryView.swift */; };
 		3384EFC1607AD6A7EFAD7A41 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC71ACF22310115BAC6B19AA /* SettingsView.swift */; };
 		36D06A30F1B5A33B04BB73A1 /* ProcessTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F5067E32F8A639C3847E0C /* ProcessTableView.swift */; };
 		37AE65F9948B3FC6CFCD129A /* ProcessGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 782E651B9410FE24188C7F64 /* ProcessGroupStore.swift */; };
-		8C4D9E1F62AB3705D9C8E4B7 /* GroupTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1E7C2B93D4F60A8B7E1C33 /* GroupTransfer.swift */; };
 		3A20B052FB14C5B6828D8FC7 /* BuiltinRuleCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */; };
 		3BE51E93F92353CACAA1581F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A83AD4E6ED34ABC2A6492A04 /* ContentView.swift */; };
 		408CBB781AD085557496F602 /* ProcessGroupMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A230FF8A2BEEEC3B236D03 /* ProcessGroupMatcher.swift */; };
@@ -29,7 +29,9 @@
 		8DCB595E555B26F7C7AE0440 /* SwiftInsightApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85304F9E81CF35C5A869C09 /* SwiftInsightApp.swift */; };
 		93923CC820EAC8E0E20AC38F /* MainWindowCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 475E633294CA8C1F81C76198 /* MainWindowCoordinator.swift */; };
 		94F76B2F13DC9F7FB8C87B38 /* MenuBarModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6BEFE8837ECA5AD541C4127 /* MenuBarModels.swift */; };
+		A328D100A20D8DD6CC23F5E3 /* GroupTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEAC49474705182325D7ED1C /* GroupTransfer.swift */; };
 		A5857934D2B1A4D92856A001 /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 022B9F013BFF33144B99673F /* AppPreferences.swift */; };
+		BBBF152B0EAFB545077969A8 /* ResourceBreakdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */; };
 		BD1D2027D7A5D5EF52DCFCF3 /* ProcessGroupModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC12B4B2251A1EBA5A788A18 /* ProcessGroupModels.swift */; };
 		C22C049E564A21238F4A739D /* HelperInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D92568121F5702A494E93B7 /* HelperInstaller.swift */; };
 		C4366C19F7C97A379BDE9F4D /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */; };
@@ -38,6 +40,7 @@
 		D79CE0EA7A86C7C446E3DA09 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EC15AC7DAA9195BA6C32F75 /* AppDelegate.swift */; };
 		D7AA7925277573B4BD7EAC21 /* AppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53837D20AE7C654685562867 /* AppSession.swift */; };
 		E0C382CD99392B9FA2BADE87 /* ProcessAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77BBA1CBF5D63BB4E04DC02B /* ProcessAggregator.swift */; };
+		E2E7B0E55D1BD4BDD0EE6A04 /* AnomalyCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AC4878CDC6FD00BEEDEB6DA /* AnomalyCapture.swift */; };
 		E568A7D8A194388468793486 /* SystemOverviewViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */; };
 		EA56A137007E0FE848CD6726 /* ProcessModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5930E3065D3BE72D63FC1C49 /* ProcessModels.swift */; };
 		EB19F92CC55E837D1610C356 /* SystemMetricsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56BA1B78D4F4F52583001E53 /* SystemMetricsModels.swift */; };
@@ -62,12 +65,15 @@
 		022B9F013BFF33144B99673F /* AppPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferences.swift; sourceTree = "<group>"; };
 		0CD4DB25B710EF0F96B14FC0 /* GroupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupViews.swift; sourceTree = "<group>"; };
 		0D4EC5D3D734F6F239B4AEC6 /* MenuBarIconRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarIconRenderer.swift; sourceTree = "<group>"; };
+		14BE619270327CE8AD36D0D8 /* AnomalyHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnomalyHistoryView.swift; sourceTree = "<group>"; };
 		1A85859F8AEA91CA33FBF8A8 /* ProcessMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessMonitor.swift; sourceTree = "<group>"; };
 		249F5869F0B09B3223F9E7BE /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ServiceManagement.framework; path = System/Library/Frameworks/ServiceManagement.framework; sourceTree = SDKROOT; };
 		2AEFF3D6216326543BDAEFF6 /* ProcessClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessClassifier.swift; sourceTree = "<group>"; };
 		3052D53A705FE92E1644B0E4 /* SwiftInsightHelper */ = {isa = PBXFileReference; includeInIndex = 0; path = SwiftInsightHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		33DBE5F92A0B1D7D58D324D0 /* PrivilegedMetricsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedMetricsClient.swift; sourceTree = "<group>"; };
+		3AC4878CDC6FD00BEEDEB6DA /* AnomalyCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnomalyCapture.swift; sourceTree = "<group>"; };
 		3E1B36FD7551E1B95FD8D86A /* MetricsHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsHistoryStore.swift; sourceTree = "<group>"; };
+		4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceBreakdown.swift; sourceTree = "<group>"; };
 		475E633294CA8C1F81C76198 /* MainWindowCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowCoordinator.swift; sourceTree = "<group>"; };
 		4F9E2E3F65B039CD24782C0A /* HelperMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperMain.swift; sourceTree = "<group>"; };
 		53837D20AE7C654685562867 /* AppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSession.swift; sourceTree = "<group>"; };
@@ -79,7 +85,6 @@
 		6940DD80DAA83DAB6178D995 /* SwiftInsight.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SwiftInsight.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		77BBA1CBF5D63BB4E04DC02B /* ProcessAggregator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessAggregator.swift; sourceTree = "<group>"; };
 		782E651B9410FE24188C7F64 /* ProcessGroupStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGroupStore.swift; sourceTree = "<group>"; };
-		5A1E7C2B93D4F60A8B7E1C33 /* GroupTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupTransfer.swift; sourceTree = "<group>"; };
 		7D92568121F5702A494E93B7 /* HelperInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelperInstaller.swift; sourceTree = "<group>"; };
 		7EC15AC7DAA9195BA6C32F75 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		84F5067E32F8A639C3847E0C /* ProcessTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessTableView.swift; sourceTree = "<group>"; };
@@ -93,6 +98,7 @@
 		BF06292ECE6463D7C5ED65E2 /* SystemOverviewViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemOverviewViews.swift; sourceTree = "<group>"; };
 		CC12B4B2251A1EBA5A788A18 /* ProcessGroupModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessGroupModels.swift; sourceTree = "<group>"; };
 		CD907D42EBC669C695C7F3B8 /* HistoryChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryChartsView.swift; sourceTree = "<group>"; };
+		CEAC49474705182325D7ED1C /* GroupTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupTransfer.swift; sourceTree = "<group>"; };
 		D7043061F96ACB3859DF0DBB /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
 		DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltinRuleCatalog.swift; sourceTree = "<group>"; };
 		E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -181,11 +187,12 @@
 		7DF993F27561EB4D9582756E /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				3AC4878CDC6FD00BEEDEB6DA /* AnomalyCapture.swift */,
 				022B9F013BFF33144B99673F /* AppPreferences.swift */,
 				DF68360C6FB231E0E45EE63B /* BuiltinRuleCatalog.swift */,
 				F294920FB9C0E8666D593522 /* ControlKeyMonitor.swift */,
+				CEAC49474705182325D7ED1C /* GroupTransfer.swift */,
 				7D92568121F5702A494E93B7 /* HelperInstaller.swift */,
-				5A1E7C2B93D4F60A8B7E1C33 /* GroupTransfer.swift */,
 				D7043061F96ACB3859DF0DBB /* LaunchAtLogin.swift */,
 				0D4EC5D3D734F6F239B4AEC6 /* MenuBarIconRenderer.swift */,
 				3E1B36FD7551E1B95FD8D86A /* MetricsHistoryStore.swift */,
@@ -197,6 +204,7 @@
 				5FC675DCC90766C420B74B18 /* ProcessInspector.swift */,
 				1A85859F8AEA91CA33FBF8A8 /* ProcessMonitor.swift */,
 				6209B2338C11A09DB8E09AF0 /* ProcessParentTree.swift */,
+				4698254E3F93EA3369085BF5 /* ResourceBreakdown.swift */,
 				8A347488FD28431B5AF1BB05 /* SystemMetricsCollector.swift */,
 			);
 			path = Services;
@@ -230,6 +238,7 @@
 			isa = PBXGroup;
 			children = (
 				E39B9DEF21CF28D94EFF38A4 /* AboutView.swift */,
+				14BE619270327CE8AD36D0D8 /* AnomalyHistoryView.swift */,
 				A83AD4E6ED34ABC2A6492A04 /* ContentView.swift */,
 				0CD4DB25B710EF0F96B14FC0 /* GroupViews.swift */,
 				CD907D42EBC669C695C7F3B8 /* HistoryChartsView.swift */,
@@ -368,12 +377,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				C4366C19F7C97A379BDE9F4D /* AboutView.swift in Sources */,
+				E2E7B0E55D1BD4BDD0EE6A04 /* AnomalyCapture.swift in Sources */,
+				257EF0EFEFE3A4FDFE46F720 /* AnomalyHistoryView.swift in Sources */,
 				D79CE0EA7A86C7C446E3DA09 /* AppDelegate.swift in Sources */,
 				A5857934D2B1A4D92856A001 /* AppPreferences.swift in Sources */,
 				D7AA7925277573B4BD7EAC21 /* AppSession.swift in Sources */,
 				3A20B052FB14C5B6828D8FC7 /* BuiltinRuleCatalog.swift in Sources */,
 				3BE51E93F92353CACAA1581F /* ContentView.swift in Sources */,
 				1DA6048D5C84ABB2033AE485 /* ControlKeyMonitor.swift in Sources */,
+				A328D100A20D8DD6CC23F5E3 /* GroupTransfer.swift in Sources */,
 				EF36AC3C9E4E281E7C05A676 /* GroupViews.swift in Sources */,
 				C22C049E564A21238F4A739D /* HelperInstaller.swift in Sources */,
 				EC409167A82B234D16F60454 /* HistoryChartsView.swift in Sources */,
@@ -391,13 +403,13 @@
 				408CBB781AD085557496F602 /* ProcessGroupMatcher.swift in Sources */,
 				BD1D2027D7A5D5EF52DCFCF3 /* ProcessGroupModels.swift in Sources */,
 				37AE65F9948B3FC6CFCD129A /* ProcessGroupStore.swift in Sources */,
-				8C4D9E1F62AB3705D9C8E4B7 /* GroupTransfer.swift in Sources */,
 				1F363352616DED4F6DC5D27A /* ProcessInspector.swift in Sources */,
 				EA56A137007E0FE848CD6726 /* ProcessModels.swift in Sources */,
 				4235C5321A8908A3CC10D14C /* ProcessMonitor.swift in Sources */,
 				15DC57609520F1399D2DC382 /* ProcessParentTree.swift in Sources */,
 				36D06A30F1B5A33B04BB73A1 /* ProcessTableView.swift in Sources */,
 				C4963F9689C39F50AF38FABE /* ProcessTreeModels.swift in Sources */,
+				BBBF152B0EAFB545077969A8 /* ResourceBreakdown.swift in Sources */,
 				3384EFC1607AD6A7EFAD7A41 /* SettingsView.swift in Sources */,
 				8DCB595E555B26F7C7AE0440 /* SwiftInsightApp.swift in Sources */,
 				FDC3068FA22B97B40BD9F3FB /* SystemMetricsCollector.swift in Sources */,

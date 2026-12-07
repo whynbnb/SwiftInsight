@@ -130,6 +130,12 @@ final class ProcessMonitor: ObservableObject {
     private let sampleQueue = DispatchQueue(label: "com.swiftinsight.process-sample", qos: .utility)
     private let displayQueue = DispatchQueue(label: "com.swiftinsight.process-display", qos: .userInitiated)
     private let historyStore = MetricsHistoryStore()
+    let anomalies = AnomalyCaptureStore()
+    private var anomalyDetector = AnomalyDetector()
+    private var activeAnomaly: AnomalyCapture?
+    private var anomalyTimer: Timer?
+    private var lastAnomalySample: TimeInterval?
+    private var anomalyPreference: AnyCancellable?
     private var groupStoreCancellable: AnyCancellable?
     private var savedRulesCancellable: AnyCancellable?
 
@@ -186,6 +192,7 @@ final class ProcessMonitor: ObservableObject {
         }
         restoreViewStateIfNeeded()
         bindGroupStore()
+        bindAnomalyPreference()
         isRunning = true
         // 未知分类已从 UI 移除；若仍挂着旧筛选会看起来像「没数据」
         if categoryFilter == .unknown {
@@ -355,6 +362,8 @@ final class ProcessMonitor: ObservableObject {
 
     func stop() {
         isRunning = false
+        finishAnomaly()
+        anomalyDetector = AnomalyDetector()
         samplingGeneration &+= 1
         mainTimer?.invalidate()
         mainTimer = nil
@@ -493,8 +502,12 @@ final class ProcessMonitor: ObservableObject {
         guard isRunning, mainWindowVisible else { return }
         mainTimer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, self.isRunning, self.mainWindowVisible, !self.isRefreshPaused else { return }
-                self.refreshFull()
+                guard let self, self.isRunning, self.mainWindowVisible else { return }
+                if !self.isRefreshPaused {
+                    self.refreshFull()
+                } else if AppPreferences.shared.anomalyCaptureEnabled {
+                    self.refreshIconMetrics()
+                }
             }
         }
         if let mainTimer {
@@ -791,6 +804,76 @@ final class ProcessMonitor: ObservableObject {
 
     // MARK: - Core refresh（三轨：图标 / 面板 / 主窗口）
 
+    private func bindAnomalyPreference() {
+        guard anomalyPreference == nil else { return }
+        if AppPreferences.shared.anomalyCaptureEnabled { AnomalyCaptureStore.requestNotifications() }
+        anomalyPreference = AppPreferences.shared.$anomalyCaptureEnabled.dropFirst().removeDuplicates()
+            .sink { [weak self] enabled in
+                if enabled {
+                    AnomalyCaptureStore.requestNotifications()
+                } else {
+                    self?.finishAnomaly()
+                    self?.anomalyDetector = AnomalyDetector()
+                }
+            }
+    }
+
+    private func observeAnomaly(_ snapshot: ProcessSampler.Snapshot) -> Bool {
+        guard AppPreferences.shared.anomalyCaptureEnabled else { return false }
+        if let end = anomalyDetector.captureUntil, snapshot.uptime >= end { finishAnomaly() }
+        let triggers = anomalyDetector.observe(snapshot.systemMetrics, at: snapshot.uptime)
+        guard !triggers.isEmpty else { return false }
+
+        let capture = AnomalyCapture(startedAt: snapshot.timestamp, triggers: triggers)
+        activeAnomaly = capture
+        anomalies.save(capture)
+        AnomalyCaptureStore.notify(capture)
+        let timer = Timer(timeInterval: AnomalyDetector.sampleInterval, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async { self?.refreshAnomaly() }
+        }
+        anomalyTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return true
+    }
+
+    private func refreshAnomaly() {
+        guard activeAnomaly != nil, isRunning, AppPreferences.shared.anomalyCaptureEnabled else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let end = anomalyDetector.captureUntil, now >= end {
+            finishAnomaly()
+            return
+        }
+        guard shouldSampleAnomaly(at: now) else { return }
+        if mainWindowVisible, !isRefreshPaused {
+            refreshFull()
+        } else if menuBarPanelVisible, !mainWindowVisible {
+            refreshPanel()
+        } else {
+            beginSample(kind: .capture)
+        }
+    }
+
+    private func shouldSampleAnomaly(at uptime: TimeInterval) -> Bool {
+        guard AppPreferences.shared.anomalyCaptureEnabled, activeAnomaly != nil,
+              let end = anomalyDetector.captureUntil, uptime < end else { return false }
+        return uptime - (lastAnomalySample ?? -.infinity) >= AnomalyDetector.sampleInterval - 0.1
+    }
+
+    private func finishAnomaly() {
+        anomalyTimer?.invalidate()
+        anomalyTimer = nil
+        if let capture = activeAnomaly {
+            anomalies.save(capture)
+            if !mainWindowVisible, !menuBarPanelVisible {
+                previousCPU = [:]
+                classificationCache = [:]
+                usernameCache = [:]
+            }
+        }
+        activeAnomaly = nil
+        lastAnomalySample = nil
+    }
+
     /// 工具栏 / 快捷键：按当前可见轨道刷新
     func refresh() {
         if mainWindowVisible {
@@ -841,6 +924,8 @@ final class ProcessMonitor: ObservableObject {
         case panel
         /// 主窗口全量
         case full
+        /// 仅在异常窗口期枚举进程；不发布主窗口或菜单栏面板数据
+        case capture
     }
 
     private func beginSample(kind: SampleKind) {
@@ -854,33 +939,55 @@ final class ProcessMonitor: ObservableObject {
         let generation = samplingGeneration
         // 面板轨：不调 helper sample（spawn+JSON 贵）；仅主窗口用特权补全
         let useHelper = (kind == .full)
-        let sampledGroups = kind == .full ? groupDefinitions : nil
+        let captureID = kind != .icon && shouldSampleAnomaly(at: ProcessInfo.processInfo.systemUptime)
+            ? activeAnomaly?.id : nil
+        let sampledGroups = kind == .full || captureID != nil ? groupDefinitions : nil
 
         sampleQueue.async { [weak self] in
             let snapshot: ProcessSampler.Snapshot = autoreleasepool {
                 if kind == .icon {
                     return ProcessSampler.collectMetricsOnly()
                 }
-                let sensors = PrivilegedMetricsClient.currentSensors()
-                PrivilegedMetricsClient.refreshSensorsAsync()
+                let sensors = kind == .capture ? .init() : PrivilegedMetricsClient.currentSensors()
+                if kind != .capture { PrivilegedMetricsClient.refreshSensorsAsync() }
                 return ProcessSampler.collect(
                     previousCPU: previousCPU,
                     classificationCache: classificationCache,
                     usernameCache: usernameCache,
                     useHelper: useHelper,
-                    sensors: sensors
+                    sensors: sensors,
+                    metricsMode: kind == .capture ? .icon : .full
                 )
             }
             let memberships = autoreleasepool { sampledGroups?.memberships(for: snapshot.processes) }
+            let frame: AnomalyCapture.Frame? = autoreleasepool {
+                guard captureID != nil, let memberships, let sampledGroups, !snapshot.processes.isEmpty else { return nil }
+                return AnomalyCapture.Frame(
+                    timestamp: snapshot.timestamp,
+                    metrics: snapshot.systemMetrics,
+                    apps: ResourceBreakdown.applications(in: snapshot.processes),
+                    groups: ResourceBreakdown.groups(in: snapshot.processes, definitions: sampledGroups.groups, memberships: memberships)
+                )
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
+                var triggered = false
                 defer {
                     self.isSampling = false
                     if self.mainWindowVisible, self.processToLocate != nil, kind != .full {
                         self.refreshFull()
+                    } else if triggered {
+                        self.refreshAnomaly()
                     }
                 }
                 guard self.isRunning, self.samplingGeneration == generation else { return }
+                if let captureID, self.activeAnomaly?.id == captureID, let frame,
+                   AppPreferences.shared.anomalyCaptureEnabled {
+                    self.lastAnomalySample = snapshot.uptime
+                    self.activeAnomaly?.frames.append(frame)
+                    if let capture = self.activeAnomaly, capture.frames.count == 1 { self.anomalies.save(capture) }
+                }
+                triggered = self.observeAnomaly(snapshot)
                 switch kind {
                 case .icon:
                     self.applyIconSnapshot(snapshot)
@@ -888,6 +995,12 @@ final class ProcessMonitor: ObservableObject {
                     self.applyPanelSnapshot(snapshot)
                 case .full:
                     self.applyFullSnapshot(snapshot, sampledGroups: sampledGroups, memberships: memberships)
+                case .capture:
+                    guard captureID == self.activeAnomaly?.id, captureID != nil else { return }
+                    self.previousCPU = snapshot.previousCPU
+                    self.classificationCache = snapshot.classificationCache
+                    self.usernameCache = snapshot.usernameCache
+                    self.applyIconSnapshot(snapshot)
                 }
             }
         }
@@ -1155,6 +1268,7 @@ private enum ProcessSampler {
         var usernameCache: [uid_t: String]
         var systemMetrics: SystemMetrics
         var timestamp: Date
+        var uptime: TimeInterval
     }
 
     /// 仅整机指标（菜单栏图标常驻路径，不枚举进程）
@@ -1162,6 +1276,7 @@ private enum ProcessSampler {
         sensors: PrivilegedMetricsClient.Sensors = .init()
     ) -> Snapshot {
         let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
         // 图标轨：极简 sample（无 per-core/net/disk）；sensors 一般为空
         var systemMetrics = SystemMetricsCollector.sampleIcon()
         PrivilegedMetricsClient.applySensors(sensors, to: &systemMetrics)
@@ -1172,7 +1287,8 @@ private enum ProcessSampler {
             classificationCache: [:],
             usernameCache: [:],
             systemMetrics: systemMetrics,
-            timestamp: now
+            timestamp: now,
+            uptime: uptime
         )
     }
 
@@ -1181,10 +1297,12 @@ private enum ProcessSampler {
         classificationCache: [Int32: Classification],
         usernameCache: [uid_t: String],
         useHelper: Bool = false,
-        sensors: PrivilegedMetricsClient.Sensors = .init()
+        sensors: PrivilegedMetricsClient.Sensors = .init(),
+        metricsMode: SystemMetricsCollector.SampleMode = .full
     ) -> Snapshot {
         let now = Date()
-        var systemMetrics = SystemMetricsCollector.sample()
+        let uptime = ProcessInfo.processInfo.systemUptime
+        var systemMetrics = SystemMetricsCollector.sample(mode: metricsMode)
         PrivilegedMetricsClient.applySensors(sensors, to: &systemMetrics)
 
         let identities = processIdentities()
@@ -1196,7 +1314,8 @@ private enum ProcessSampler {
                 classificationCache: classificationCache,
                 usernameCache: usernameCache,
                 systemMetrics: systemMetrics,
-                timestamp: now
+                timestamp: now,
+                uptime: uptime
             )
         }
 
@@ -1311,7 +1430,8 @@ private enum ProcessSampler {
             classificationCache: newClassCache,
             usernameCache: newUserCache,
             systemMetrics: systemMetrics,
-            timestamp: now
+            timestamp: now,
+            uptime: uptime
         )
     }
 
